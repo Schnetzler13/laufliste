@@ -551,7 +551,7 @@ function viewSettings() {
       <p>🔔 Pro Haus <b>+ Klingel</b>, Namen eintippen oder einsprechen, dann antippen, wie weit du gekommen bist.</p>
       <p style="margin-bottom:0">📅 Termine und Wiedervorlagen tauchen am Tag selbst oben unter „Heute fällig“ auf.</p>
     </div>
-    <p class="muted" style="text-align:center">Laufliste · Version 3</p>`;
+    <p class="muted" style="text-align:center">Laufliste · Version 4</p>`;
   $('#gsave').onclick = () => { g.gClientId = $('#gcid').value.trim(); save(); gcalPreload(); toast(g.gClientId ? 'Gespeichert' : 'Entfernt'); viewSettings(); };
   $('#gtest').onclick = async () => {
     if (!gcalId()) { toast('Erst die Client-ID speichern.'); return; }
