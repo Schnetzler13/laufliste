@@ -32,6 +32,7 @@ const WD = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
 const wd = k => WD[new Date(k + 'T12:00').getDay()];
 const daypart = ts => { const h = new Date(ts).getHours(); return h < 12 ? 0 : h < 17 ? 1 : 2; };
 const DAYPART = ['Vorm.', 'Nachm.', 'Abend'];
+const hm = ts => { const d = new Date(ts); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const natSort = (a, b) => a.localeCompare(b, 'de', { numeric: true });
 const street = id => S.streets.find(s => s.id === id);
 const bell = id => S.bells.find(b => b.id === id);
@@ -49,8 +50,8 @@ function toast(msg) {
 function bellStatus(b) {
   if (b.outcome === 'nie') return ['Nicht klingeln', 'p-ac'];
   const lv = Math.max(-1, ...b.visits.map(v => v.level));
-  if (lv === 4) return ['Abschluss', 'p-ok'];
-  if (b.followUp && !b.closed) return [(b.followUp.type === 'termin' ? 'Termin ' : 'WV ') + deShort(b.followUp.date), 'p-bl'];
+  if (lv === 4) return b.followUp ? ['Abschluss · Termin ' + deShort(b.followUp.date), 'p-li'] : ['Abschluss', 'p-ok'];
+  if (b.followUp) return [(b.followUp.type === 'termin' ? 'Termin ' : 'WV ') + deShort(b.followUp.date), 'p-bl'];
   if (b.outcome === 'kein') return ['Kein Interesse', ''];
   if (lv >= 0) return [LEVELS[lv], lv === 0 ? 'p-wa' : ''];
   return ['offen', ''];
@@ -77,9 +78,9 @@ function render() {
 // ---------- Start ----------
 function viewStart() {
   const t = today();
-  const due = S.bells.filter(b => b.followUp && !b.closed && b.followUp.date <= t)
+  const due = S.bells.filter(b => b.followUp && b.followUp.date <= t)
     .sort((x, y) => (x.followUp.date + (x.followUp.time || '')).localeCompare(y.followUp.date + (y.followUp.time || '')));
-  const soon = S.bells.filter(b => b.followUp && !b.closed && b.followUp.date > t)
+  const soon = S.bells.filter(b => b.followUp && b.followUp.date > t)
     .sort((x, y) => (x.followUp.date + (x.followUp.time || '')).localeCompare(y.followUp.date + (y.followUp.time || '')));
   const streets = [...S.streets].sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0));
   const c = countDay(t);
@@ -253,13 +254,13 @@ function houseCard(s, nr) {
   const done = bs.filter(b => b.visits.length).length;
   let pill = '<span class="pill">offen</span>';
   if (bs.some(b => b.visits.some(v => v.level === 4))) pill = '<span class="pill p-ok">Abschluss</span>';
-  else if (bs.some(b => b.followUp && !b.closed)) pill = '<span class="pill p-bl">Termin/WV</span>';
+  else if (bs.some(b => b.followUp)) pill = '<span class="pill p-bl">Termin/WV</span>';
   else if (bs.length) pill = `<span class="pill">${done}/${bs.length} Klingeln</span>`;
   return `<div class="house"><div class="hd" data-nr="${esc(nr)}"><b>Nr. ${esc(nr)}</b>${pill}</div>
     ${open ? `<div class="bd">${bs.map(b => {
       const [t, c] = bellStatus(b); const lv = lastVisit(b);
       return `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>
-        <div class="s">${lv ? deShort(ymd(lv.ts)) + ' ' + DAYPART[daypart(lv.ts)] : 'noch nicht geklingelt'}${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill ${c}">${t}</span></div>`;
+        <div class="s">${lv ? deShort(ymd(lv.ts)) + ', ' + hm(lv.ts) + ' Uhr' : 'noch nicht geklingelt'}${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill ${c}">${t}</span></div>`;
     }).join('')}
     <div class="add"><input placeholder="Name vom Klingelschild" autocomplete="off"><button class="mic" data-mic aria-label="Sprechen">🎤</button><button data-addbell="${esc(nr)}">+</button></div></div>` : ''}</div>`;
 }
@@ -272,19 +273,19 @@ function viewBell(id) {
   $('#app').innerHTML = `
     <a class="back" href="#/s/${s.id}">‹ ${esc(s.strasse)}</a>
     <div class="add" style="margin-top:4px"><input id="name" value="${esc(b.name)}" style="font-size:20px;font-weight:600"><button class="mic" id="nameMic" aria-label="Sprechen">🎤</button></div>
-    <p class="sub" style="margin-top:6px">Nr. ${esc(b.nr)} · ${esc(s.strasse)}${v ? ' · heute ' + DAYPART[daypart(v.ts)] : ''}</p>
+    <p class="sub" style="margin-top:6px">Nr. ${esc(b.nr)} · ${esc(s.strasse)}${v ? ' · heute ' + hm(v.ts) + ' Uhr' : ''}</p>
     <h2>Wie weit bist du heute gekommen?</h2>
     <div class="grid2 steps">${LEVELS.map((l, i) => `<button data-lv="${i}" class="${v && v.level === i ? 'on' : ''} ${i === 4 ? 'win' : ''}" ${i === 4 ? 'style="grid-column:span 2"' : ''}>${l}</button>`).join('')}</div>
     ${v && v.level === 4 || b.products.length ? `<h2>Was hat er genommen?</h2><div class="chips">${PRODUCTS.map(p => `<button data-pr="${p}" class="${b.products.includes(p) ? 'on' : ''}">${p}</button>`).join('')}</div>` : ''}
     <h2>Ergebnis</h2>
-    <div class="grid2 outs">${Object.entries(OUTCOMES).map(([k, l]) => `<button data-out="${k}" class="${(k === 'termin' || k === 'wv') ? (f.type === k && !b.closed ? 'on' : '') : (b.outcome === k ? 'on' : '')}">${l}</button>`).join('')}</div>
-    ${b.followUp && !b.closed ? `<div class="card" style="margin-top:10px">
+    <div class="grid2 outs">${Object.entries(OUTCOMES).map(([k, l]) => `<button data-out="${k}" class="${(k === 'termin' || k === 'wv') ? (f.type === k ? 'on' : '') : (b.outcome === k ? 'on' : '')}">${l}</button>`).join('')}</div>
+    ${b.followUp ? `<div class="card" style="margin-top:10px">${f.after ? '<p class="muted" style="margin:0 0 4px">Termin mit Kunde nach Abschluss · im Kalender lila</p>' : ''}
       <div class="grid2"><div><label>Datum</label><input type="date" id="fuDate" value="${f.date || ''}"></div>
       <div><label>Uhrzeit</label><input type="time" id="fuTime" value="${f.time || ''}"></div></div>
       <button class="full" id="ics" style="margin-top:10px">${!f.gcal ? '📅 In Google Kalender eintragen' : f.gcalDirty ? '📅 Im Google Kalender ändern' : '✓ Im Google Kalender · neu senden'}</button></div>` : ''}
     <h2>Bemerkung</h2>
     <div class="add" style="margin-top:0"><textarea id="note" placeholder="Ehemann ab 17 Uhr da">${esc(b.note)}</textarea><button class="mic" id="noteMic" aria-label="Sprechen">🎤</button></div>
-    ${b.visits.length ? `<h2>Besuche</h2><div class="card">${[...b.visits].reverse().map(x => `<div class="row" style="cursor:default"><span>${wd(ymd(x.ts))} ${deShort(ymd(x.ts))} · ${DAYPART[daypart(x.ts)]}</span><span class="pill">${LEVELS[x.level]}</span></div>`).join('')}</div>` : ''}
+    ${b.visits.length ? `<h2>Besuche</h2><div class="card">${[...b.visits].reverse().map(x => `<div class="row" style="cursor:default"><span>${wd(ymd(x.ts))} ${deShort(ymd(x.ts))} · ${hm(x.ts)} Uhr</span><span class="pill">${LEVELS[x.level]}</span></div>`).join('')}</div>` : ''}
     <button class="full" id="delBell" style="margin-top:16px;color:var(--ac)">Klingel löschen</button>`;
 
   const upd = (fn, rerender = true) => { fn(); save(); if (rerender) { ui.keepScroll = scrollY; viewBell(id); } };
@@ -299,7 +300,7 @@ function viewBell(id) {
     else if (cur) cur.level = lv;
     else b.visits.push({ ts: Date.now(), level: lv });
     b.closed = b.visits.some(x => x.level === 4) || b.outcome === 'kein' || b.outcome === 'nie';
-    if (lv === 4) dropFollowUp(b);
+    if (lv === 4 && todayVisit(b)?.level === 4 && b.followUp && !b.followUp.after) dropFollowUp(b);
   }));
   document.querySelectorAll('[data-pr]').forEach(btn => btn.onclick = () => upd(() => {
     const p = btn.dataset.pr;
@@ -308,11 +309,12 @@ function viewBell(id) {
   document.querySelectorAll('[data-out]').forEach(btn => btn.onclick = () => upd(() => {
     const k = btn.dataset.out;
     if (k === 'termin' || k === 'wv') {
-      if (b.followUp && b.followUp.type === k && !b.closed) { dropFollowUp(b); return; }
+      if (b.followUp && b.followUp.type === k) { dropFollowUp(b); return; }
       const d = new Date(); d.setDate(d.getDate() + (k === 'termin' ? 1 : 7));
       const old = b.followUp || {};
       b.followUp = { type: k, date: old.date || ymd(d), time: old.time || '', gcal: old.gcal, gcalDirty: !!old.gcal };
-      b.outcome = null; b.closed = false;
+      b.outcome = null; b.closed = b.visits.some(x => x.level === 4);
+      b.followUp.after = b.closed;
       if (!todayVisit(b)) b.visits.push({ ts: Date.now(), level: 1 });
     } else {
       b.outcome = b.outcome === k ? null : k;
@@ -388,16 +390,16 @@ function fillList() {
       const s = street(b.streetId) || {}; const k = ymd(v.ts);
       const [st, cls] = v.level === 4 ? ['Abschluss', 'p-ok'] : [LEVELS[v.level], v.level === 3 ? 'p-bl' : ''];
       add(k === today() ? 'Heute' : wd(k) + ', ' + deDate(k), `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>
-        <div class="s">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)} · ${DAYPART[daypart(v.ts)]} ${pad(new Date(v.ts).getHours())}:${pad(new Date(v.ts).getMinutes())}${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill ${cls}">${st}</span></div>`);
+        <div class="s">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)} · ${hm(v.ts)} Uhr${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill ${cls}">${st}</span></div>`);
     });
   } else {
-    S.bells.filter(b => b.followUp && !b.closed && hit(b))
+    S.bells.filter(b => b.followUp && hit(b))
       .sort((x, y) => (x.followUp.date + (x.followUp.time || '99')).localeCompare(y.followUp.date + (y.followUp.time || '99')))
       .forEach(b => {
         const s = street(b.streetId) || {}, f = b.followUp;
         add(dayLabel(f.date), `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${f.time ? f.time + ' · ' : ''}${esc(b.name)}</div>
           <div class="s">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)}${f.date < today() ? ' · ' + deShort(f.date) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div></div>
-          <span class="pill ${f.type === 'termin' ? 'p-ac' : 'p-bl'}">${f.gcal ? '📅 ' : ''}${f.type === 'termin' ? 'Termin' : 'WV'}</span></div>`);
+          <span class="pill ${f.after ? 'p-li' : f.type === 'termin' ? 'p-ac' : 'p-bl'}">${f.gcal ? '📅 ' : ''}${f.after ? 'Kunde' : f.type === 'termin' ? 'Termin' : 'WV'}</span></div>`);
       });
   }
   $('#lst').innerHTML = order.length
@@ -501,15 +503,15 @@ function viewPrint(k) {
     <div style="overflow-x:auto"><table class="print"><thead><tr><th>Nr.</th><th>Name</th><th>Vorm.</th><th>Nachm.</th><th>Abend</th><th>erledigt</th><th>Bemerkung</th></tr></thead><tbody>
     ${bs.map(b => {
       const vs = b.visits.filter(v => ymd(v.ts) === k);
-      const parts = new Set(vs.map(v => daypart(v.ts)));
+      const parts = {}; vs.forEach(v => { const i = daypart(v.ts); if (!parts[i]) parts[i] = hm(v.ts); });
       const lv = Math.max(...vs.map(v => v.level));
       const rem = [];
       if (lv >= 0) rem.push(LEVELS[lv]);
       if (b.products.length && lv === 4) rem.push(b.products.join(' + '));
       if (b.outcome) rem.push(OUTCOMES[b.outcome]);
-      if (b.followUp && !b.closed) rem.push((b.followUp.type === 'termin' ? 'Termin ' : 'WV ') + deShort(b.followUp.date) + (b.followUp.time ? ' ' + b.followUp.time : ''));
+      if (b.followUp) rem.push((b.followUp.type === 'termin' ? 'Termin ' : 'WV ') + deShort(b.followUp.date) + (b.followUp.time ? ' ' + b.followUp.time : ''));
       if (b.note) rem.push(b.note);
-      return `<tr><td>${esc(b.nr)}</td><td>${esc(b.name)}</td>${[0, 1, 2].map(i => `<td class="c">${parts.has(i) ? 'x' : ''}</td>`).join('')}<td class="c">${b.closed ? '✓' : ''}</td><td>${esc(rem.join(' · '))}</td></tr>`;
+      return `<tr><td>${esc(b.nr)}</td><td>${esc(b.name)}</td>${[0, 1, 2].map(i => `<td class="c">${parts[i] || ''}</td>`).join('')}<td class="c">${b.closed ? '✓' : ''}</td><td>${esc(rem.join(' · '))}</td></tr>`;
     }).join('')}</tbody></table></div>`;
   }).join('');
   $('#app').innerHTML = `
@@ -549,7 +551,7 @@ function viewSettings() {
       <p>🔔 Pro Haus <b>+ Klingel</b>, Namen eintippen oder einsprechen, dann antippen, wie weit du gekommen bist.</p>
       <p style="margin-bottom:0">📅 Termine und Wiedervorlagen tauchen am Tag selbst oben unter „Heute fällig“ auf.</p>
     </div>
-    <p class="muted" style="text-align:center">Laufliste · Version 2</p>`;
+    <p class="muted" style="text-align:center">Laufliste · Version 3</p>`;
   $('#gsave').onclick = () => { g.gClientId = $('#gcid').value.trim(); save(); gcalPreload(); toast(g.gClientId ? 'Gespeichert' : 'Entfernt'); viewSettings(); };
   $('#gtest').onclick = async () => {
     if (!gcalId()) { toast('Erst die Client-ID speichern.'); return; }

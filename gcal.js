@@ -1,5 +1,5 @@
 'use strict';
-// Google Kalender: Termine direkt eintragen (rot = colorId 11 „Tomate“).
+// Google Kalender: Termine direkt eintragen (rot = colorId 11 „Tomate“, nach Abschluss lila = colorId 3 „Weintraube“).
 // Braucht eine eigene OAuth-Client-ID (unter „Mehr“ eingetragen). Ohne ID: Google-Kalender-Link als Notlösung.
 const GCAL = { token: null, exp: 0 };
 const GCAL_API = 'https://www.googleapis.com/calendar/v3/calendars/primary/events';
@@ -39,10 +39,10 @@ async function gcalFetch(url, opt = {}) {
 function gcalEvent(b, s) {
   const f = b.followUp;
   const ev = {
-    summary: (f.type === 'termin' ? 'Termin ' : 'Wiedervorlage ') + b.name,
+    summary: (f.after ? 'Kundentermin ' : f.type === 'termin' ? 'Termin ' : 'Wiedervorlage ') + b.name,
     location: `${s.strasse} ${b.nr}, ${s.plz || ''} ${s.ort}`.replace(/\s+/g, ' ').trim(),
     description: (b.note ? b.note + '\n\n' : '') + 'Aus der Laufliste',
-    colorId: '11'
+    colorId: f.after ? '3' : '11'
   };
   if (f.time) {
     const start = new Date(`${f.date}T${f.time}`);
