@@ -8,7 +8,7 @@ const PRODUCTS = ['Kabel', 'CableMax', 'GigaTV', 'Mobil', 'FamilyCard', 'DSL', '
 const OUTCOMES = { kein: 'Kein Interesse', nie: 'Nicht mehr klingeln', termin: 'Termin', wv: 'Wiedervorlage' };
 
 let S = load();
-const ui = { open: {}, side: 'alle', period: 'tag' };
+const ui = { open: {}, side: 'alle', period: 'tag', listMode: 'termine', q: '' };
 
 function load() {
   try {
@@ -65,6 +65,7 @@ function render() {
   let tab = 'start';
   if (p === 's' && street(a)) viewStreet(a);
   else if (p === 'k' && bell(a)) viewBell(a);
+  else if (p === 'liste') { tab = 'liste'; viewList(); }
   else if (p === 'stat') { tab = 'stat'; viewStats(); }
   else if (p === 'druck') { tab = 'stat'; viewPrint(a || today()); }
   else if (p === 'einst') { tab = 'einst'; viewSettings(); }
@@ -79,7 +80,7 @@ function viewStart() {
   const due = S.bells.filter(b => b.followUp && !b.closed && b.followUp.date <= t)
     .sort((x, y) => (x.followUp.date + (x.followUp.time || '')).localeCompare(y.followUp.date + (y.followUp.time || '')));
   const soon = S.bells.filter(b => b.followUp && !b.closed && b.followUp.date > t)
-    .sort((x, y) => x.followUp.date.localeCompare(y.followUp.date)).slice(0, 8);
+    .sort((x, y) => (x.followUp.date + (x.followUp.time || '')).localeCompare(y.followUp.date + (y.followUp.time || '')));
   const streets = [...S.streets].sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0));
   const c = countDay(t);
   $('#app').innerHTML = `
@@ -88,7 +89,8 @@ function viewStart() {
     <button class="prim" id="here">📍 Hier starten</button>
     <p id="hereMsg" class="muted" style="margin:6px 2px 0"></p>
     ${due.length ? `<h2>Heute fällig</h2><div class="card due">${due.map(fuRow).join('')}</div>` : ''}
-    ${soon.length ? `<h2>Demnächst</h2><div class="card">${soon.map(fuRow).join('')}</div>` : ''}
+    ${soon.length ? `<h2>Demnächst</h2><div class="card">${soon.slice(0, 3).map(fuRow).join('')}
+      <div class="row" data-go="#/liste"><span class="muted">Alle ${soon.length + due.length} Termine ansehen</span><span class="pill">›</span></div></div>` : ''}
     <h2>Straßen</h2>
     <div class="card">${streets.length ? streets.map(s => {
       const bs = bellsOf(s.id);
@@ -279,7 +281,7 @@ function viewBell(id) {
     ${b.followUp && !b.closed ? `<div class="card" style="margin-top:10px">
       <div class="grid2"><div><label>Datum</label><input type="date" id="fuDate" value="${f.date || ''}"></div>
       <div><label>Uhrzeit</label><input type="time" id="fuTime" value="${f.time || ''}"></div></div>
-      <button class="full" id="ics" style="margin-top:10px">📅 In den Kalender</button></div>` : ''}
+      <button class="full" id="ics" style="margin-top:10px">${!f.gcal ? '📅 In Google Kalender eintragen' : f.gcalDirty ? '📅 Im Google Kalender ändern' : '✓ Im Google Kalender · neu senden'}</button></div>` : ''}
     <h2>Bemerkung</h2>
     <div class="add" style="margin-top:0"><textarea id="note" placeholder="Ehemann ab 17 Uhr da">${esc(b.note)}</textarea><button class="mic" id="noteMic" aria-label="Sprechen">🎤</button></div>
     ${b.visits.length ? `<h2>Besuche</h2><div class="card">${[...b.visits].reverse().map(x => `<div class="row" style="cursor:default"><span>${wd(ymd(x.ts))} ${deShort(ymd(x.ts))} · ${DAYPART[daypart(x.ts)]}</span><span class="pill">${LEVELS[x.level]}</span></div>`).join('')}</div>` : ''}
@@ -297,7 +299,7 @@ function viewBell(id) {
     else if (cur) cur.level = lv;
     else b.visits.push({ ts: Date.now(), level: lv });
     b.closed = b.visits.some(x => x.level === 4) || b.outcome === 'kein' || b.outcome === 'nie';
-    if (lv === 4) b.followUp = null;
+    if (lv === 4) dropFollowUp(b);
   }));
   document.querySelectorAll('[data-pr]').forEach(btn => btn.onclick = () => upd(() => {
     const p = btn.dataset.pr;
@@ -306,44 +308,34 @@ function viewBell(id) {
   document.querySelectorAll('[data-out]').forEach(btn => btn.onclick = () => upd(() => {
     const k = btn.dataset.out;
     if (k === 'termin' || k === 'wv') {
-      if (b.followUp && b.followUp.type === k && !b.closed) { b.followUp = null; return; }
+      if (b.followUp && b.followUp.type === k && !b.closed) { dropFollowUp(b); return; }
       const d = new Date(); d.setDate(d.getDate() + (k === 'termin' ? 1 : 7));
-      b.followUp = { type: k, date: (b.followUp && b.followUp.date) || ymd(d), time: (b.followUp && b.followUp.time) || '' };
+      const old = b.followUp || {};
+      b.followUp = { type: k, date: old.date || ymd(d), time: old.time || '', gcal: old.gcal, gcalDirty: !!old.gcal };
       b.outcome = null; b.closed = false;
       if (!todayVisit(b)) b.visits.push({ ts: Date.now(), level: 1 });
     } else {
       b.outcome = b.outcome === k ? null : k;
-      if (b.outcome) { b.followUp = null; if (!todayVisit(b)) b.visits.push({ ts: Date.now(), level: 1 }); }
+      if (b.outcome) { dropFollowUp(b); if (!todayVisit(b)) b.visits.push({ ts: Date.now(), level: 1 }); }
       b.closed = !!b.outcome || b.visits.some(x => x.level === 4);
     }
   }));
   if ($('#fuDate')) {
-    $('#fuDate').onchange = e => upd(() => b.followUp.date = e.target.value || b.followUp.date, false);
-    $('#fuTime').onchange = e => upd(() => b.followUp.time = e.target.value, false);
-    $('#ics').onclick = () => icsDownload(b, s);
+    const dirty = () => { if (b.followUp.gcal) b.followUp.gcalDirty = true; };
+    $('#fuDate').onchange = e => upd(() => { b.followUp.date = e.target.value || b.followUp.date; dirty(); });
+    $('#fuTime').onchange = e => upd(() => { b.followUp.time = e.target.value; dirty(); });
+    $('#ics').onclick = () => gcalSave(b, s);
   }
   $('#delBell').onclick = () => {
     if (!confirm(`${b.name} endgültig löschen? Das geht nicht rückgängig.`)) return;
+    dropFollowUp(b);
     S.bells = S.bells.filter(x => x.id !== id); save(); go('#/s/' + s.id);
   };
+  gcalPreload();
 }
-
-function icsDownload(b, s) {
-  const f = b.followUp; if (!f || !f.date) return;
-  const [y, m, d] = f.date.split('-');
-  const [hh, mm] = (f.time || '10:00').split(':');
-  const start = `${y}${m}${d}T${hh}${mm}00`;
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const clean = t => String(t).replace(/[\\,;]/g, c => '\\' + c).replace(/\n/g, '\\n');
-  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Laufliste//DE', 'BEGIN:VEVENT',
-    `UID:${b.id}-${f.date}@laufliste`, `DTSTAMP:${stamp}`, `DTSTART:${start}`, 'DURATION:PT45M',
-    `SUMMARY:${clean((f.type === 'termin' ? 'Termin ' : 'Wiedervorlage ') + b.name)}`,
-    `LOCATION:${clean(s.strasse + ' ' + b.nr + ', ' + s.ort)}`,
-    `DESCRIPTION:${clean(b.note || '')}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
-  const a = document.createElement('a');
-  a.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
-  a.download = 'termin.ics';
-  document.body.appendChild(a); a.click(); a.remove();
+function dropFollowUp(b) {
+  if (b.followUp && b.followUp.gcal) gcalDelete(b.followUp.gcal);
+  b.followUp = null;
 }
 
 // ---------- Spracheingabe ----------
@@ -363,6 +355,55 @@ function setupMic(btn, input) {
     r.onerror = () => { btn.classList.remove('live'); toast('Mikrofon nicht verfügbar. Nutz die Diktiertaste der Tastatur.'); };
     r.start();
   };
+}
+
+// ---------- Liste: alle Termine und Kontakte, über alle Straßen ----------
+function dayLabel(k) {
+  const t = today();
+  if (k < t) return 'Überfällig';
+  if (k === t) return 'Heute';
+  if (k === addDays(t, 1)) return 'Morgen';
+  return wd(k) + ', ' + deDate(k);
+}
+function viewList() {
+  $('#app').innerHTML = `
+    <h1>Liste</h1>
+    <div class="seg">${[['termine', 'Termine'], ['kontakte', 'Angetroffen']].map(([k, l]) => `<button data-lm="${k}" class="${ui.listMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <input id="q" type="search" placeholder="Name oder Straße suchen" value="${esc(ui.q || '')}" autocomplete="off">
+    <div id="lst" style="margin-top:10px"></div>`;
+  document.querySelectorAll('[data-lm]').forEach(b => b.onclick = () => { ui.listMode = b.dataset.lm; viewList(); });
+  $('#q').oninput = e => { ui.q = e.target.value; fillList(); };
+  fillList();
+}
+function fillList() {
+  const q = (ui.q || '').toLowerCase().trim();
+  const hit = b => { const s = street(b.streetId) || {}; return !q || (b.name + ' ' + s.strasse + ' ' + b.nr + ' ' + s.ort + ' ' + (b.note || '')).toLowerCase().includes(q); };
+  const groups = {}; const order = [];
+  const add = (k, html) => { if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(html); };
+  if (ui.listMode === 'kontakte') {
+    const rows = [];
+    S.bells.filter(hit).forEach(b => b.visits.forEach(v => { if (v.level >= 1) rows.push({ b, v }); }));
+    rows.sort((x, y) => y.v.ts - x.v.ts);
+    rows.forEach(({ b, v }) => {
+      const s = street(b.streetId) || {}; const k = ymd(v.ts);
+      const [st, cls] = v.level === 4 ? ['Abschluss', 'p-ok'] : [LEVELS[v.level], v.level === 3 ? 'p-bl' : ''];
+      add(k === today() ? 'Heute' : wd(k) + ', ' + deDate(k), `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>
+        <div class="s">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)} · ${DAYPART[daypart(v.ts)]} ${pad(new Date(v.ts).getHours())}:${pad(new Date(v.ts).getMinutes())}${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill ${cls}">${st}</span></div>`);
+    });
+  } else {
+    S.bells.filter(b => b.followUp && !b.closed && hit(b))
+      .sort((x, y) => (x.followUp.date + (x.followUp.time || '99')).localeCompare(y.followUp.date + (y.followUp.time || '99')))
+      .forEach(b => {
+        const s = street(b.streetId) || {}, f = b.followUp;
+        add(dayLabel(f.date), `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${f.time ? f.time + ' · ' : ''}${esc(b.name)}</div>
+          <div class="s">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)}${f.date < today() ? ' · ' + deShort(f.date) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div></div>
+          <span class="pill ${f.type === 'termin' ? 'p-ac' : 'p-bl'}">${f.gcal ? '📅 ' : ''}${f.type === 'termin' ? 'Termin' : 'WV'}</span></div>`);
+      });
+  }
+  $('#lst').innerHTML = order.length
+    ? order.map(k => `<h2${k === 'Überfällig' ? ' style="color:var(--ac)"' : ''}>${k}</h2><div class="card">${groups[k].join('')}</div>`).join('')
+    : `<p class="muted">${q ? 'Nichts gefunden.' : ui.listMode === 'kontakte' ? 'Noch niemanden angetroffen.' : 'Keine offenen Termine.'}</p>`;
+  bindGo();
 }
 
 // ---------- Statistik ----------
@@ -489,6 +530,13 @@ function viewSettings() {
       <label style="display:flex;align-items:center;gap:10px;color:var(--tx);margin:0"><input type="checkbox" id="goalsOn" style="width:auto" ${g.goalsOn ? 'checked' : ''}> Ziele im Trichter zeigen</label>
       ${g.goalsOn ? `<div class="grid3" style="margin-top:8px">${STEP_NAMES.map((n, i) => `<div><label>${n}</label><input type="number" inputmode="numeric" min="0" data-goal="${i}" value="${g.goals[i]}"></div>`).join('')}</div>` : '<p class="muted">Aus. Schalt sie ein, wenn du so weit bist.</p>'}
     </div>
+    <h2>Google Kalender</h2>
+    <div class="card">
+      <p class="muted" style="margin-top:0">${gcalId() ? 'Verbunden: Termine gehen direkt in deinen Google Kalender, in Rot.' : 'Noch nicht eingerichtet. Bis dahin öffnet „In Google Kalender eintragen“ den Kalender mit dem fertigen Termin, du tippst nur auf Speichern (Farbe dann von Hand).'}</p>
+      <label>Client-ID</label><input id="gcid" value="${esc(g.gClientId || '')}" placeholder="123…apps.googleusercontent.com" autocomplete="off">
+      <div class="grid2" style="margin-top:8px"><button id="gsave">Speichern</button><button id="gtest">Verbindung testen</button></div>
+      <p class="muted" style="margin-bottom:0">Name, Adresse und Bemerkung des Termins landen dabei in deinem Google Kalender.</p>
+    </div>
     <h2>Sicherung</h2>
     <div class="card">
       <p class="muted" style="margin-top:0">Deine Daten liegen nur auf diesem Handy. Speicher ab und zu eine Sicherung, falls das Handy verloren geht.</p>
@@ -501,7 +549,14 @@ function viewSettings() {
       <p>🔔 Pro Haus <b>+ Klingel</b>, Namen eintippen oder einsprechen, dann antippen, wie weit du gekommen bist.</p>
       <p style="margin-bottom:0">📅 Termine und Wiedervorlagen tauchen am Tag selbst oben unter „Heute fällig“ auf.</p>
     </div>
-    <p class="muted" style="text-align:center">Laufliste · Version 1</p>`;
+    <p class="muted" style="text-align:center">Laufliste · Version 2</p>`;
+  $('#gsave').onclick = () => { g.gClientId = $('#gcid').value.trim(); save(); gcalPreload(); toast(g.gClientId ? 'Gespeichert' : 'Entfernt'); viewSettings(); };
+  $('#gtest').onclick = async () => {
+    if (!gcalId()) { toast('Erst die Client-ID speichern.'); return; }
+    try { const r = await gcalFetch(GCAL_API + '?maxResults=1'); toast(r.ok ? 'Google Kalender verbunden' : 'Fehler ' + r.status); }
+    catch (e) { toast(e.message); }
+  };
+  gcalPreload();
   $('#goalsOn').onchange = e => { g.goalsOn = e.target.checked; save(); viewSettings(); };
   document.querySelectorAll('[data-goal]').forEach(i => i.onchange = () => { g.goals[+i.dataset.goal] = Math.max(0, +i.value || 0); save(); });
   $('#exp').onclick = () => {
