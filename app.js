@@ -282,7 +282,10 @@ function viewStreet(id) {
     ${s.houses.length ? `<button class="prim" id="door" style="margin-top:10px">🚪 Tür-Modus${ui.side === 'nichtda' ? ': nur Nicht da' : ui.side === 'offen' ? ': nur offene' : ''}</button>` : ''}
     <div class="seg">${[['alle', 'Alle'], ['offen', 'Noch offen'], ['nichtda', 'Nicht da' + (sum.c.nichtda ? ' (' + sum.c.nichtda + ')' : '')]].map(([k, l]) => `<button data-side="${k}" class="${ui.side === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${list.map(n => houseCard(s, n, only)).join('') || `<p class="muted">${s.houses.length ? 'Hier ist gerade nichts.' : 'Keine Hausnummern aus der Karte. Trag oben eine ein oder gleich mehrere, z. B. 1-40.'}</p>`}
-    <details class="card" style="margin-top:16px"><summary class="muted">Ort ändern</summary>
+    <details class="card" style="margin-top:16px"><summary class="muted">Hausnummern entfernen</summary>
+      <p class="muted" style="margin:8px 0 0">Eine Nummer oder mehrere, z. B. 1a-j. Nummern mit Klingeln bleiben stehen.</p>
+      <div class="add"><input id="rmNr" placeholder="1a-j" autocomplete="off"><button id="rmGo">Entfernen</button></div></details>
+    <details class="card"><summary class="muted">Ort ändern</summary>
       <div class="add"><input id="ortEd" value="${esc(s.ort)}" autocomplete="off"><button id="ortSave">OK</button></div></details>
     <div class="grid2" style="margin-top:6px">
       <button id="reload">Nummern neu laden</button>
@@ -290,8 +293,56 @@ function viewStreet(id) {
     </div>`;
   document.querySelectorAll('[data-side]').forEach(b => b.onclick = () => { ui.side = b.dataset.side; viewStreet(id); });
   $('#newNr').onkeydown = e => { if (e.key === 'Enter') $('#addNr').click(); };
+  const removeNrs = async nrs => {
+    const hits = nrs.filter(n => s.houses.includes(n));
+    if (!hits.length) { toast('Diese Nummer gibt es hier nicht.'); return; }
+    const keep = hits.filter(n => bellsOf(id, n).length), gone = hits.filter(n => !bellsOf(id, n).length);
+    if (!gone.length) { toast('Da sind Klingeln eingetragen. Erst die Klingeln löschen.'); return; }
+    const txt = gone.length === 1 ? 'Nr. ' + gone[0] : gone.length + ' Nummern (' + gone[0] + ' bis ' + gone[gone.length - 1] + ')';
+    if (!await askSure('Sicher, dass Sie ' + txt + ' entfernen wollen?', 'Dort ist keine Klingel eingetragen, es geht also nichts verloren.' + (keep.length ? ' Nr. ' + keep.join(', ') + ' bleibt, weil dort Klingeln eingetragen sind.' : ''), 'Ja, entfernen')) return;
+    s.houses = s.houses.filter(n => !gone.includes(n));
+    gone.forEach(n => delete ui.open[id + '|' + n]);
+    save(); toast(txt + ' entfernt'); viewStreet(id);
+  };
+  $('#rmGo').onclick = () => { const v = $('#rmNr').value.trim(); if (v) removeNrs(parseNumbers(v)); };
+  document.querySelectorAll('[data-rmnr]').forEach(b => b.onclick = () => removeNrs([b.dataset.rmnr]));
   $('#ortSave').onclick = () => { const v = $('#ortEd').value.trim(); if (!v) return; s.ort = v; save(); toast('Ort geändert'); viewStreet(id); };
-  document.querySelectorAll('.house>.hd').forEach(h => h.onclick = () => {
+  // Haus zur Seite wischen -> Mülleimer, antippen -> Nummer weg (nur ohne Klingeln, mit Rückgängig)
+  document.querySelectorAll('.house.swipe').forEach(card => {
+    const fg = card.querySelector('.sw-fg');
+    let x0 = null, y0 = 0, dx = 0, drag = false, base = 0;
+    const setOff = off => { fg.dataset.off = off; fg.style.transform = off ? `translateX(${off}px)` : ''; if (off) card.classList.add('sw-on'); else setTimeout(() => +fg.dataset.off || card.classList.remove('sw-on'), 220); };
+    fg.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; dx = 0; drag = false; base = +(fg.dataset.off || 0); fg.dataset.moved = ''; });
+    fg.addEventListener('pointermove', e => {
+      if (x0 === null) return;
+      const mx = e.clientX - x0, my = e.clientY - y0;
+      if (!drag && Math.abs(mx) > 12 && Math.abs(mx) > Math.abs(my) * 1.5) {
+        drag = true; fg.style.transition = 'none'; card.classList.add('sw-on');
+        document.querySelectorAll('.sw-fg').forEach(o => { if (o !== fg) { o.dataset.off = 0; o.style.transform = ''; o.parentElement.classList.remove('sw-on'); } });
+      }
+      if (drag) { dx = Math.max(-84, Math.min(84, base + mx)); fg.style.transform = `translateX(${dx}px)`; }
+    });
+    const end = () => {
+      if (x0 === null) return; x0 = null; fg.style.transition = '';
+      if (!drag) return;
+      fg.dataset.moved = '1';
+      setOff(Math.abs(dx) > 40 ? Math.sign(dx) * 84 : 0);
+    };
+    fg.addEventListener('pointerup', end); fg.addEventListener('pointercancel', end);
+    // Nach dem Wischen keinen Klick auslösen; ein Tipp auf das offene Haus schiebt es zurück
+    fg.addEventListener('click', e => {
+      if (fg.dataset.moved || +fg.dataset.off) { e.stopPropagation(); e.preventDefault(); if (!fg.dataset.moved) setOff(0); fg.dataset.moved = ''; }
+    }, true);
+  });
+  document.querySelectorAll('[data-trash]').forEach(btn => btn.onclick = () => {
+    const nr = btn.dataset.trash;
+    if (bellsOf(id, nr).length) { toast('Bei Nr. ' + nr + ' sind Klingeln eingetragen. Erst die Klingeln löschen.'); viewStreet(id); return; }
+    const before = [...s.houses];
+    s.houses = s.houses.filter(n => n !== nr); delete ui.open[id + '|' + nr];
+    save(); ui.keepScroll = scrollY; viewStreet(id); window.scrollTo(0, ui.keepScroll); ui.keepScroll = 0;
+    undoToast('Nr. ' + nr + ' gelöscht', () => { s.houses = before; save(); viewStreet(id); });
+  });
+  document.querySelectorAll('.house .hd').forEach(h => h.onclick = () => {
     const k = id + '|' + h.dataset.nr; ui.open[k] = !ui.open[k]; ui.keepScroll = scrollY; render();
   });
   document.querySelectorAll('[data-addbell]').forEach(btn => {
@@ -336,10 +387,10 @@ function houseCard(s, nr, only) {
   const all = bellsOf(s.id, nr);
   const bs = only ? all.filter(only) : all;
   const open = ui.open[s.id + '|' + nr];
-  return `<div class="house"><div class="hd" data-nr="${esc(nr)}"><b>Nr. ${esc(nr)}</b>
+  return `<div class="house swipe"><div class="sw-bg"><button data-trash="${esc(nr)}" aria-label="Nr. ${esc(nr)} löschen">🗑</button><button data-trash="${esc(nr)}" aria-label="Nr. ${esc(nr)} löschen">🗑</button></div><div class="sw-fg"><div class="hd" data-nr="${esc(nr)}"><b>Nr. ${esc(nr)}</b>
     ${all.length ? '' : '<span class="muted" style="flex:1">noch keine Klingel</span>'}<span class="pill">${open ? '× schließen' : '+ Klingel'}</span></div>
     ${bs.length ? `<div class="bells">${bs.map(bellRow).join('')}</div>` : ''}
-    ${open ? `<div class="bd"><div class="add"><input placeholder="Name vom Klingelschild" autocomplete="off"><button class="mic" data-mic aria-label="Sprechen">🎤</button><button data-addbell="${esc(nr)}">+</button></div></div>` : ''}</div>`;
+    ${open ? `<div class="bd"><div class="add"><input placeholder="Name vom Klingelschild" autocomplete="off"><button class="mic" data-mic aria-label="Sprechen">🎤</button><button data-addbell="${esc(nr)}">+</button></div>${all.length ? '' : `<button class="full" data-rmnr="${esc(nr)}" style="margin-top:8px;color:var(--ac)">Nr. ${esc(nr)} entfernen</button>`}</div>` : ''}</div></div>`;
 }
 function bellRow(b) {
   const [t, c] = bellStatus(b); const lv = lastVisit(b);
@@ -731,7 +782,7 @@ function viewSettings() {
       <p>🔁 <b>Nochmal klingeln</b> (Start oder Liste) zeigt alle, die nicht da waren, mit dem letzten Versuch.</p>
       <p style="margin-bottom:0">📅 Termine und Wiedervorlagen tauchen am Tag selbst oben unter „Heute fällig“ auf.</p>
     </div>
-    <p class="muted" style="text-align:center">Laufliste · Version 5</p>`;
+    <p class="muted" style="text-align:center">Laufliste · Version 5.1</p>`;
   $('#gsave').onclick = () => { g.gClientId = $('#gcid').value.trim(); save(); gcalPreload(); toast(g.gClientId ? 'Gespeichert' : 'Entfernt'); viewSettings(); };
   $('#gtest').onclick = async () => {
     if (!gcalId()) { toast('Erst die Client-ID speichern.'); return; }

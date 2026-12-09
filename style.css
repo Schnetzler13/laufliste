@@ -35,8 +35,8 @@ label{font-size:14px;color:var(--tx2);display:block;margin:10px 0 4px}
 .chips button{min-height:38px;padding:6px 12px;font-size:14px;border-radius:99px}
 .chips button.on{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
 .house{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);margin-bottom:8px}
-.house>.hd{display:flex;justify-content:space-between;align-items:center;padding:12px;cursor:pointer;gap:8px}
-.house>.hd b{font-size:18px}
+.house .hd{display:flex;justify-content:space-between;align-items:center;padding:12px;cursor:pointer;gap:8px}
+.house .hd b{font-size:18px}
 .house .bd{padding:0 12px 12px;border-top:1px solid var(--bd)}
 .add{display:flex;gap:6px;margin-top:10px}
 .add input{flex:1}
@@ -89,3 +89,8 @@ table.print td.c{text-align:center}
 .mic.big{min-width:64px;font-size:24px}
 .toast.undo{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;width:max-content;max-width:94vw}
 .toast.undo button{min-height:40px;padding:6px 14px;background:#fff;color:var(--tx);border:0;font-weight:600}
+.house.swipe{position:relative;overflow:hidden}
+.sw-bg{visibility:hidden;position:absolute;inset:0;background:var(--ac);display:flex;justify-content:space-between;align-items:stretch}
+.sw-bg button{background:transparent;border:0;color:#fff;font-size:26px;width:84px;min-height:0;border-radius:0;padding:0}
+.sw-fg{position:relative;background:var(--card);transition:transform .2s ease;touch-action:pan-y;border-radius:var(--r)}
+.sw-on .sw-bg{visibility:visible}
