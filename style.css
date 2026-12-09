@@ -63,3 +63,29 @@ table.print td.c{text-align:center}
 .printfoot{display:flex;flex-wrap:wrap;gap:16px;margin-top:10px;font-size:14px}
 @media print{#nav,.noprint{display:none!important}body,main{background:#fff;padding:0;max-width:none}}
 @page{size:A4 landscape;margin:12mm}
+.p-dk{background:#3a3a37;color:#fff}
+.house .bells{padding:0 12px 2px;border-top:1px solid var(--bd)}
+.house .bd{border-top:0;padding-top:0}
+.ort{background:var(--card);border:1px solid var(--bd);border-radius:var(--r);margin-bottom:8px}
+.ohd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px;cursor:pointer}
+.ohd .t{font-weight:600;font-size:17px}
+.ohd .s{font-size:13px;color:var(--tx2)}
+.obd{padding:0 12px 4px;border-top:1px solid var(--bd)}
+.obd .row .s{white-space:normal}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:20;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+.modal .box{background:var(--card);border-radius:16px;padding:18px;width:100%;max-width:440px}
+.modal h3{margin:0 0 6px;font-size:18px}
+.danger{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:600}
+.door-nr{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:6px 0 10px}
+.door-nr b{font-size:44px;line-height:1.1}
+.door-nr button{min-width:68px;min-height:68px;font-size:30px;border-radius:14px}
+.door-nr button:disabled{opacity:.3}
+.door-sel button{min-height:44px;font-size:15px}
+.door-btns{margin-top:10px}
+.door-btns button{min-height:92px;font-size:19px;font-weight:600;border-radius:14px}
+.b-nd{background:var(--wabg);color:var(--wa);border-color:#f0d9a0}
+.b-kein{background:var(--acbg);color:var(--ac);border-color:#f3c2be}
+.b-ter{background:var(--blbg);color:var(--bl);border-color:#bcd3ee}
+.mic.big{min-width:64px;font-size:24px}
+.toast.undo{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;width:max-content;max-width:94vw}
+.toast.undo button{min-height:40px;padding:6px 14px;background:#fff;color:var(--tx);border:0;font-weight:600}

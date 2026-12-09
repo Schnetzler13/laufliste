@@ -48,13 +48,57 @@ function toast(msg) {
 }
 
 function bellStatus(b) {
-  if (b.outcome === 'nie') return ['Nicht klingeln', 'p-ac'];
+  if (b.outcome === 'nie') return ['Nicht klingeln', 'p-dk'];
   const lv = Math.max(-1, ...b.visits.map(v => v.level));
   if (lv === 4) return b.followUp ? ['Abschluss · Termin ' + deShort(b.followUp.date), 'p-li'] : ['Abschluss', 'p-ok'];
   if (b.followUp) return [(b.followUp.type === 'termin' ? 'Termin ' : 'WV ') + deShort(b.followUp.date), 'p-bl'];
-  if (b.outcome === 'kein') return ['Kein Interesse', ''];
-  if (lv >= 0) return [LEVELS[lv], lv === 0 ? 'p-wa' : ''];
+  if (b.outcome === 'kein') return ['Kein Interesse', 'p-ac'];
+  if (lv === 0) { const n = b.visits.length; return [n > 1 ? n + '× nicht da' : 'Nicht da', 'p-wa']; }
+  if (lv >= 1) return [LEVELS[lv], ''];
   return ['offen', ''];
+}
+// Grobe Art einer Klingel: abschluss, kein, termin, angetroffen, nichtda, offen
+function bellKind(b) {
+  if (b.visits.some(v => v.level === 4)) return 'abschluss';
+  if (b.outcome === 'kein' || b.outcome === 'nie') return 'kein';
+  if (b.followUp) return 'termin';
+  const lv = Math.max(-1, ...b.visits.map(v => v.level));
+  return lv === 0 ? 'nichtda' : lv >= 1 ? 'angetroffen' : 'offen';
+}
+const nochmal = () => S.bells.filter(b => bellKind(b) === 'nichtda' && street(b.streetId));
+// "heute 18:10", "gestern 18:10" oder "Di 09.12., 18:10"
+function whenTxt(ts) {
+  const k = ymd(ts);
+  const d = k === today() ? 'heute' : k === addDays(today(), -1) ? 'gestern' : wd(k) + ' ' + deShort(k) + ',';
+  return d + ' ' + hm(ts) + ' Uhr';
+}
+// Zusammenfassung einer Straße für die Übersicht
+function streetSummary(s) {
+  const bs = bellsOf(s.id);
+  const c = { nichtda: 0, kein: 0, termin: 0, abschluss: 0, angetroffen: 0 };
+  bs.forEach(b => { const k = bellKind(b); if (k in c) c[k]++; });
+  const offen = s.houses.filter(n => { const h = bs.filter(b => b.nr === n); return !h.length || h.every(b => !b.visits.length && !b.outcome && !b.followUp); }).length;
+  const parts = [];
+  if (c.nichtda) parts.push(c.nichtda + ' nicht da');
+  if (c.angetroffen) parts.push(c.angetroffen + ' angetroffen');
+  if (c.kein) parts.push(c.kein + ' kein Int.');
+  if (c.termin) parts.push(c.termin + ' Termin');
+  if (c.abschluss) parts.push(c.abschluss + ' Abschl.');
+  parts.push(offen + ' von ' + s.houses.length + ' Häusern offen');
+  return { text: parts.join(' · '), c };
+}
+// Sicherheitsabfrage mit eigenem Knopf (statt Browser-Popup)
+function askSure(title, text, yes) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'modal';
+    d.innerHTML = `<div class="box"><h3>${esc(title)}</h3><p class="muted">${esc(text)}</p>
+      <button class="danger full" data-y>${esc(yes)}</button><button class="full" data-n style="margin-top:8px">Abbrechen</button></div>`;
+    document.body.appendChild(d);
+    const done = v => { d.remove(); res(v); };
+    d.querySelector('[data-y]').onclick = () => done(true);
+    d.querySelector('[data-n]').onclick = () => done(false);
+    d.onclick = e => { if (e.target === d) done(false); };
+  });
 }
 
 // ---------- Router ----------
@@ -66,7 +110,9 @@ function render() {
   let tab = 'start';
   if (p === 's' && street(a)) viewStreet(a);
   else if (p === 'k' && bell(a)) viewBell(a);
+  else if (p === 't' && street(a)) viewDoor(a);
   else if (p === 'liste') { tab = 'liste'; viewList(); }
+  else if (p === 'nochmal') { tab = 'liste'; ui.listMode = 'nochmal'; viewList(); }
   else if (p === 'stat') { tab = 'stat'; viewStats(); }
   else if (p === 'druck') { tab = 'stat'; viewPrint(a || today()); }
   else if (p === 'einst') { tab = 'einst'; viewSettings(); }
@@ -82,7 +128,13 @@ function viewStart() {
     .sort((x, y) => (x.followUp.date + (x.followUp.time || '')).localeCompare(y.followUp.date + (y.followUp.time || '')));
   const soon = S.bells.filter(b => b.followUp && b.followUp.date > t)
     .sort((x, y) => (x.followUp.date + (x.followUp.time || '')).localeCompare(y.followUp.date + (y.followUp.time || '')));
-  const streets = [...S.streets].sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0));
+  // Straßen nach Ort gruppieren, zuletzt benutzter Ort zuerst
+  const byOrt = {};
+  S.streets.forEach(s => { const o = s.ort || 'Ohne Ort'; (byOrt[o] = byOrt[o] || []).push(s); });
+  const last = o => Math.max(...byOrt[o].map(s => s.lastUsed || 0));
+  const orte = Object.keys(byOrt).sort((a, b) => last(b) - last(a));
+  if (!(ui.openOrt in byOrt) && ui.openOrt !== '') ui.openOrt = orte[0];
+  const nm = nochmal().length;
   const c = countDay(t);
   $('#app').innerHTML = `
     <h1>Laufliste</h1>
@@ -92,12 +144,18 @@ function viewStart() {
     ${due.length ? `<h2>Heute fällig</h2><div class="card due">${due.map(fuRow).join('')}</div>` : ''}
     ${soon.length ? `<h2>Demnächst</h2><div class="card">${soon.slice(0, 3).map(fuRow).join('')}
       <div class="row" data-go="#/liste"><span class="muted">Alle ${soon.length + due.length} Termine ansehen</span><span class="pill">›</span></div></div>` : ''}
-    <h2>Straßen</h2>
-    <div class="card">${streets.length ? streets.map(s => {
-      const bs = bellsOf(s.id);
-      return `<div class="row" data-go="#/s/${s.id}"><div class="l"><div class="t">${esc(s.strasse)}</div>
-        <div class="s">${esc(s.ort)} · ${s.houses.length} Häuser · ${bs.length} Klingeln</div></div><span class="pill">›</span></div>`;
-    }).join('') : '<p class="muted" style="margin:4px">Noch keine Straße. Tipp oben auf „Hier starten“.</p>'}</div>
+    ${nm ? `<div class="card"><div class="row" data-go="#/nochmal"><div class="l"><div class="t">🔁 Nochmal klingeln</div>
+      <div class="s">${nm} ${nm === 1 ? 'Klingel' : 'Klingeln'} nicht angetroffen</div></div><span class="pill p-wa">›</span></div></div>` : ''}
+    <h2>Orte und Straßen</h2>
+    ${orte.length ? orte.map(o => {
+      const open = ui.openOrt === o;
+      const list = byOrt[o].sort((a, b) => natSort(a.strasse, b.strasse));
+      const nd = list.reduce((n, s) => n + bellsOf(s.id).filter(b => bellKind(b) === 'nichtda').length, 0);
+      return `<div class="ort"><div class="ohd" data-ort="${esc(o)}"><div class="l"><div class="t">${esc(o)}</div>
+        <div class="s">${list.length} ${list.length === 1 ? 'Straße' : 'Straßen'}${nd ? ' · ' + nd + ' nicht da' : ''}</div></div><span class="pill">${open ? '▾' : '▸'}</span></div>
+        ${open ? `<div class="obd">${list.map(s => `<div class="row" data-go="#/s/${s.id}"><div class="l"><div class="t">${esc(s.strasse)}</div>
+          <div class="s">${streetSummary(s).text}</div></div><span class="pill">›</span></div>`).join('')}</div>` : ''}</div>`;
+    }).join('') : '<div class="card"><p class="muted" style="margin:4px">Noch keine Straße. Tipp oben auf „Hier starten“.</p></div>'}
     <details class="card"><summary class="muted">Straße von Hand suchen</summary>
       <label>Straße</label><input id="mStr" placeholder="Kaiserstraße" autocomplete="off">
       <label>Ort</label><input id="mOrt" placeholder="Karlsruhe" autocomplete="off">
@@ -106,6 +164,9 @@ function viewStart() {
     </details>`;
   $('#here').onclick = startHere;
   $('#mGo').onclick = startManual;
+  document.querySelectorAll('[data-ort]').forEach(h => h.onclick = () => {
+    ui.openOrt = ui.openOrt === h.dataset.ort ? '' : h.dataset.ort; ui.keepScroll = scrollY; viewStart(); window.scrollTo(0, ui.keepScroll); ui.keepScroll = 0;
+  });
   bindGo();
 }
 function fuRow(b) {
@@ -182,8 +243,15 @@ async function fetchHouses(strasse, plz, lat, lon) {
   }
   throw new Error('offline');
 }
-// "1-40" oder "1 bis 40" -> alle Nummern; "12a" -> eine Nummer
+// "1-40" oder "1 bis 40" -> alle Nummern; "5a-l" oder "5a bis 5l" -> 5a, 5b … 5l; "12a" -> eine Nummer
 function parseNumbers(txt) {
+  txt = txt.trim();
+  const l = txt.match(/^(\d+)\s*([a-z])\s*(?:-|–|bis)\s*(\d+)?\s*([a-z])$/i);
+  if (l && (!l[3] || l[3] === l[1])) {
+    const a = l[2].toLowerCase().charCodeAt(0), z = l[4].toLowerCase().charCodeAt(0);
+    if (z < a) return [];
+    return Array.from({ length: z - a + 1 }, (_, i) => l[1] + String.fromCharCode(a + i));
+  }
   const m = txt.match(/^(\d+)\s*(?:-|–|bis)\s*(\d+)$/i);
   if (!m) return [txt];
   const a = +m[1], b = +m[2];
@@ -195,20 +263,34 @@ function parseNumbers(txt) {
 function viewStreet(id) {
   const s = street(id);
   s.lastUsed = Date.now(); save();
-  const isOdd = n => parseInt(n, 10) % 2 === 1;
-  const list = s.houses.filter(n => ui.side === 'alle' || (ui.side === 'ungerade') === isOdd(n));
+  ui.openOrt = s.ort || 'Ohne Ort'; ui.backTo = null;
+  // Filter: alle Häuser, nur noch offene, nur nicht angetroffene Klingeln
+  const F = { alle: null, offen: b => bellKind(b) === 'offen', nichtda: b => bellKind(b) === 'nichtda' };
+  if (!(ui.side in F)) ui.side = 'alle';
+  const only = F[ui.side];
+  const list = s.houses.filter(n => {
+    if (!only) return true;
+    const bs = bellsOf(id, n);
+    return bs.some(only) || (ui.side === 'offen' && !bs.length);
+  });
+  const sum = streetSummary(s);
   $('#app').innerHTML = `
     <a class="back" href="#/">‹ Start</a>
     <h1>${esc(s.strasse)}</h1>
-    <p class="sub">${esc(s.plz)} ${esc(s.ort)}</p>
-    <div class="seg">${['alle', 'ungerade', 'gerade'].map(k => `<button data-side="${k}" class="${ui.side === k ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
-    ${list.map(n => houseCard(s, n)).join('') || '<p class="muted">Keine Hausnummern aus der Karte. Trag unten eine ein oder gleich mehrere, z. B. 1-40.</p>'}
-    <div class="add"><input id="newNr" placeholder="12a oder 1-40" autocomplete="off"><button id="addNr">+ Nr.</button></div>
-    <div class="grid2" style="margin-top:16px">
+    <p class="sub">${esc(s.plz)} ${esc(s.ort)} · ${sum.text}</p>
+    <div class="add" style="margin-top:0"><input id="newNr" placeholder="Neue Nr.: 12a, 1-40 oder 5a-l" autocomplete="off"><button id="addNr">+ Nr.</button></div>
+    ${s.houses.length ? `<button class="prim" id="door" style="margin-top:10px">🚪 Tür-Modus${ui.side === 'nichtda' ? ': nur Nicht da' : ui.side === 'offen' ? ': nur offene' : ''}</button>` : ''}
+    <div class="seg">${[['alle', 'Alle'], ['offen', 'Noch offen'], ['nichtda', 'Nicht da' + (sum.c.nichtda ? ' (' + sum.c.nichtda + ')' : '')]].map(([k, l]) => `<button data-side="${k}" class="${ui.side === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${list.map(n => houseCard(s, n, only)).join('') || `<p class="muted">${s.houses.length ? 'Hier ist gerade nichts.' : 'Keine Hausnummern aus der Karte. Trag oben eine ein oder gleich mehrere, z. B. 1-40.'}</p>`}
+    <details class="card" style="margin-top:16px"><summary class="muted">Ort ändern</summary>
+      <div class="add"><input id="ortEd" value="${esc(s.ort)}" autocomplete="off"><button id="ortSave">OK</button></div></details>
+    <div class="grid2" style="margin-top:6px">
       <button id="reload">Nummern neu laden</button>
-      <button id="delStreet">Straße löschen</button>
+      <button id="delStreet" style="color:var(--ac)">Straße löschen</button>
     </div>`;
   document.querySelectorAll('[data-side]').forEach(b => b.onclick = () => { ui.side = b.dataset.side; viewStreet(id); });
+  $('#newNr').onkeydown = e => { if (e.key === 'Enter') $('#addNr').click(); };
+  $('#ortSave').onclick = () => { const v = $('#ortEd').value.trim(); if (!v) return; s.ort = v; save(); toast('Ort geändert'); viewStreet(id); };
   document.querySelectorAll('.house>.hd').forEach(h => h.onclick = () => {
     const k = id + '|' + h.dataset.nr; ui.open[k] = !ui.open[k]; ui.keepScroll = scrollY; render();
   });
@@ -223,11 +305,12 @@ function viewStreet(id) {
     inp.onkeydown = e => { if (e.key === 'Enter') add(); };
   });
   document.querySelectorAll('[data-mic]').forEach(m => setupMic(m, m.parentElement.querySelector('input')));
+  if ($('#door')) $('#door').onclick = () => go('#/t/' + id);
   $('#addNr').onclick = () => {
     const nrs = parseNumbers($('#newNr').value.trim()); if (!nrs[0]) return;
     nrs.forEach(nr => { if (!s.houses.includes(nr)) s.houses.push(nr); });
     s.houses.sort(natSort);
-    if (nrs.length === 1) ui.open[id + '|' + nrs[0]] = true;
+    if (nrs.length === 1) ui.open[id + '|' + nrs[0]] = true; else toast(nrs.length + ' Nummern dazu');
     save(); viewStreet(id);
   };
   $('#reload').onclick = async () => {
@@ -240,29 +323,114 @@ function viewStreet(id) {
     } catch (e) { toast('Keine Verbindung'); }
     viewStreet(id);
   };
-  $('#delStreet').onclick = () => {
+  $('#delStreet').onclick = async () => {
     const n = bellsOf(id).length;
-    if (!confirm(`${s.strasse} mit ${n} Klingeln endgültig löschen? Das geht nicht rückgängig, auch die Statistik dazu ist dann weg.`)) return;
+    if (!await askSure('Sicher, dass Sie die Straße löschen wollen?', `${s.strasse} mit ${n} ${n === 1 ? 'Klingel' : 'Klingeln'} wird endgültig gelöscht. Das geht nicht rückgängig, auch die Statistik dazu ist dann weg.`, 'Ja, Straße löschen')) return;
     S.bells = S.bells.filter(b => b.streetId !== id);
     S.streets = S.streets.filter(x => x.id !== id); save(); go('#/');
   };
   bindGo();
 }
-function houseCard(s, nr) {
-  const bs = bellsOf(s.id, nr);
+// Haus mit allen Klingeln und ihrem Stand direkt sichtbar; "+ Klingel" klappt das Eingabefeld auf.
+function houseCard(s, nr, only) {
+  const all = bellsOf(s.id, nr);
+  const bs = only ? all.filter(only) : all;
   const open = ui.open[s.id + '|' + nr];
-  const done = bs.filter(b => b.visits.length).length;
-  let pill = '<span class="pill">offen</span>';
-  if (bs.some(b => b.visits.some(v => v.level === 4))) pill = '<span class="pill p-ok">Abschluss</span>';
-  else if (bs.some(b => b.followUp)) pill = '<span class="pill p-bl">Termin/WV</span>';
-  else if (bs.length) pill = `<span class="pill">${done}/${bs.length} Klingeln</span>`;
-  return `<div class="house"><div class="hd" data-nr="${esc(nr)}"><b>Nr. ${esc(nr)}</b>${pill}</div>
-    ${open ? `<div class="bd">${bs.map(b => {
-      const [t, c] = bellStatus(b); const lv = lastVisit(b);
-      return `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>
-        <div class="s">${lv ? deShort(ymd(lv.ts)) + ', ' + hm(lv.ts) + ' Uhr' : 'noch nicht geklingelt'}${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill ${c}">${t}</span></div>`;
-    }).join('')}
-    <div class="add"><input placeholder="Name vom Klingelschild" autocomplete="off"><button class="mic" data-mic aria-label="Sprechen">🎤</button><button data-addbell="${esc(nr)}">+</button></div></div>` : ''}</div>`;
+  return `<div class="house"><div class="hd" data-nr="${esc(nr)}"><b>Nr. ${esc(nr)}</b>
+    ${all.length ? '' : '<span class="muted" style="flex:1">noch keine Klingel</span>'}<span class="pill">${open ? '× schließen' : '+ Klingel'}</span></div>
+    ${bs.length ? `<div class="bells">${bs.map(bellRow).join('')}</div>` : ''}
+    ${open ? `<div class="bd"><div class="add"><input placeholder="Name vom Klingelschild" autocomplete="off"><button class="mic" data-mic aria-label="Sprechen">🎤</button><button data-addbell="${esc(nr)}">+</button></div></div>` : ''}</div>`;
+}
+function bellRow(b) {
+  const [t, c] = bellStatus(b); const lv = lastVisit(b);
+  return `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>
+    <div class="s">${lv ? whenTxt(lv.ts) : 'noch nicht geklingelt'}${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill ${c}">${t}</span></div>`;
+}
+
+// ---------- Tür-Modus: eine Tür nach der anderen, große Knöpfe, nichts tippen ----------
+function doorHouses(s) {
+  const F = { offen: b => bellKind(b) === 'offen', nichtda: b => bellKind(b) === 'nichtda' };
+  const only = F[ui.side];
+  if (!only) return s.houses;
+  return s.houses.filter(n => { const bs = bellsOf(s.id, n); return bs.some(only) || (ui.side === 'offen' && !bs.length); });
+}
+const doneToday = b => !!todayVisit(b) || b.closed;
+function viewDoor(id) {
+  const s = street(id); s.lastUsed = Date.now(); save();
+  ui.backTo = null;
+  const hs = doorHouses(s);
+  const d = ui.door && ui.door.sid === id ? ui.door : (ui.door = { sid: id });
+  if (!hs.length) {
+    $('#app').innerHTML = `<a class="back" href="#/s/${id}">‹ ${esc(s.strasse)}</a><h1>Tür-Modus</h1><p class="muted">Hier ist nichts mehr offen.</p>`;
+    return;
+  }
+  if (!hs.includes(d.nr)) {
+    d.nr = hs.find(n => { const bs = bellsOf(id, n); return !bs.length || bs.some(b => !doneToday(b)); }) || hs[0];
+    d.sel = null;
+  }
+  const i = hs.indexOf(d.nr);
+  const bs = bellsOf(id, d.nr);
+  if (d.sel !== 'new' && !bs.some(b => b.id === d.sel)) d.sel = (bs.find(b => !doneToday(b)) || bs[0] || { id: 'new' }).id;
+  const cur = bell(d.sel);
+  $('#app').innerHTML = `
+    <a class="back" href="#/s/${id}">‹ ${esc(s.strasse)}</a>
+    <p class="sub" style="margin:2px 0 0">Tür ${i + 1} von ${hs.length}${ui.side === 'nichtda' ? ' · nur Nicht da' : ui.side === 'offen' ? ' · nur offene' : ''}</p>
+    <div class="door-nr"><button id="dPrev" aria-label="Vorherige Nummer" ${i ? '' : 'disabled'}>‹</button><b>Nr. ${esc(d.nr)}</b><button id="dNext" aria-label="Nächste Nummer" ${i < hs.length - 1 ? '' : 'disabled'}>›</button></div>
+    <div class="chips door-sel">${bs.map(b => { const [t] = bellStatus(b); return `<button data-sel="${b.id}" class="${d.sel === b.id ? 'on' : ''}">${esc(b.name)} · ${esc(t)}</button>`; }).join('')}
+      <button data-sel="new" class="${d.sel === 'new' ? 'on' : ''}">+ ${bs.length ? 'Weitere Klingel' : 'Klingel'}</button></div>
+    <div class="add"><input id="dName" placeholder="Name (optional)" value="${cur ? esc(cur.name) : ''}" autocomplete="off"><button class="mic big" id="dMic" aria-label="Name sprechen">🎤</button></div>
+    <div class="grid2 door-btns">
+      <button data-act="nd" class="b-nd">Nicht da</button><button data-act="kein" class="b-kein">Kein Interesse</button>
+      <button data-act="an">Angetroffen</button><button data-act="termin" class="b-ter">Termin</button>
+    </div>
+    <button class="full" id="dMore" style="margin-top:8px">Rein · Beratung · Abschluss ›</button>`;
+  const move = n => { d.nr = n; d.sel = null; viewDoor(id); };
+  $('#dPrev').onclick = () => i && move(hs[i - 1]);
+  $('#dNext').onclick = () => i < hs.length - 1 && move(hs[i + 1]);
+  document.querySelectorAll('[data-sel]').forEach(b => b.onclick = () => { d.sel = b.dataset.sel; viewDoor(id); });
+  setupMic($('#dMic'), $('#dName'));
+  const getBell = () => {
+    const name = $('#dName').value.trim();
+    if (d.sel === 'new') {
+      const b = { id: uid(), streetId: id, nr: d.nr, name: name || 'Klingel ' + (bellsOf(id, d.nr).length + 1), visits: [], note: '', products: [], followUp: null, outcome: null, closed: false, created: Date.now() };
+      S.bells.push(b); return { b, before: null };
+    }
+    const b = bell(d.sel), before = JSON.stringify(b);
+    if (name && name !== b.name) b.name = name;
+    return { b, before };
+  };
+  document.querySelectorAll('[data-act]').forEach(btn => btn.onclick = () => {
+    const k = btn.dataset.act, { b, before } = getBell();
+    const v = todayVisit(b);
+    if (k === 'nd') { if (v) v.level = 0; else b.visits.push({ ts: Date.now(), level: 0 }); }
+    else {
+      if (v) v.level = Math.max(v.level, 1); else b.visits.push({ ts: Date.now(), level: 1 });
+      if (k === 'kein') { b.outcome = 'kein'; dropFollowUp(b); }
+      if (k === 'termin' && !b.followUp) { const t = new Date(); t.setDate(t.getDate() + 1); b.followUp = { type: 'termin', date: ymd(t), time: '' }; b.outcome = null; }
+    }
+    b.closed = b.visits.some(x => x.level === 4) || b.outcome === 'kein' || b.outcome === 'nie';
+    save();
+    if (k === 'termin') { ui.backTo = '#/t/' + id; go('#/k/' + b.id); return; }
+    const nr = d.nr, label = { nd: 'Nicht da', kein: 'Kein Interesse', an: 'Angetroffen' }[k];
+    const rest = bellsOf(id, nr).filter(x => !doneToday(x)), last = !rest.length && i === hs.length - 1;
+    undoToast(`Nr. ${nr} · ${b.name}: ${label}${last ? ' · letzte Tür' : ''}`, () => {
+      if (before) { const j = S.bells.findIndex(x => x.id === b.id); S.bells[j] = JSON.parse(before); }
+      else S.bells = S.bells.filter(x => x.id !== b.id);
+      save(); d.nr = nr; d.sel = before ? b.id : 'new'; viewDoor(id);
+    });
+    if (rest.length) { d.sel = rest[0].id; viewDoor(id); }
+    else if (i < hs.length - 1) move(hs[i + 1]);
+    else { d.sel = b.id; viewDoor(id); }
+  });
+  $('#dMore').onclick = () => { const { b } = getBell(); save(); ui.backTo = '#/t/' + id; go('#/k/' + b.id); };
+}
+function undoToast(msg, undo) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = document.createElement('div');
+  t.className = 'toast undo'; t.innerHTML = `<span>${esc(msg)}</span><button>Rückgängig</button>`;
+  t.querySelector('button').onclick = () => { t.remove(); undo(); };
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 6000);
 }
 
 // ---------- Klingel ----------
@@ -271,7 +439,7 @@ function viewBell(id) {
   const v = todayVisit(b);
   const f = b.followUp || {};
   $('#app').innerHTML = `
-    <a class="back" href="#/s/${s.id}">‹ ${esc(s.strasse)}</a>
+    <a class="back" href="${ui.backTo || '#/s/' + s.id}">‹ ${ui.backTo ? 'Tür-Modus' : esc(s.strasse)}</a>
     <div class="add" style="margin-top:4px"><input id="name" value="${esc(b.name)}" style="font-size:20px;font-weight:600"><button class="mic" id="nameMic" aria-label="Sprechen">🎤</button></div>
     <p class="sub" style="margin-top:6px">Nr. ${esc(b.nr)} · ${esc(s.strasse)}${v ? ' · heute ' + hm(v.ts) + ' Uhr' : ''}</p>
     <h2>Wie weit bist du heute gekommen?</h2>
@@ -328,8 +496,8 @@ function viewBell(id) {
     $('#fuTime').onchange = e => upd(() => { b.followUp.time = e.target.value; dirty(); });
     $('#ics').onclick = () => gcalSave(b, s);
   }
-  $('#delBell').onclick = () => {
-    if (!confirm(`${b.name} endgültig löschen? Das geht nicht rückgängig.`)) return;
+  $('#delBell').onclick = async () => {
+    if (!await askSure('Sicher, dass Sie die Klingel löschen wollen?', `${b.name} mit allen Besuchen wird endgültig gelöscht. Das geht nicht rückgängig.`, 'Ja, Klingel löschen')) return;
     dropFollowUp(b);
     S.bells = S.bells.filter(x => x.id !== id); save(); go('#/s/' + s.id);
   };
@@ -370,7 +538,7 @@ function dayLabel(k) {
 function viewList() {
   $('#app').innerHTML = `
     <h1>Liste</h1>
-    <div class="seg">${[['termine', 'Termine'], ['kontakte', 'Angetroffen']].map(([k, l]) => `<button data-lm="${k}" class="${ui.listMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="seg">${[['termine', 'Termine'], ['kontakte', 'Angetroffen'], ['nochmal', 'Nochmal klingeln']].map(([k, l]) => `<button data-lm="${k}" class="${ui.listMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <input id="q" type="search" placeholder="Name oder Straße suchen" value="${esc(ui.q || '')}" autocomplete="off">
     <div id="lst" style="margin-top:10px"></div>`;
   document.querySelectorAll('[data-lm]').forEach(b => b.onclick = () => { ui.listMode = b.dataset.lm; viewList(); });
@@ -382,7 +550,17 @@ function fillList() {
   const hit = b => { const s = street(b.streetId) || {}; return !q || (b.name + ' ' + s.strasse + ' ' + b.nr + ' ' + s.ort + ' ' + (b.note || '')).toLowerCase().includes(q); };
   const groups = {}; const order = [];
   const add = (k, html) => { if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(html); };
-  if (ui.listMode === 'kontakte') {
+  if (ui.listMode === 'nochmal') {
+    // Alle Klingeln, an denen bisher nie jemand aufgemacht hat, nach Ort und Straße
+    nochmal().filter(hit).map(b => ({ b, s: street(b.streetId) }))
+      .sort((x, y) => natSort(x.s.ort + '|' + x.s.strasse, y.s.ort + '|' + y.s.strasse) || natSort(x.b.nr, y.b.nr))
+      .forEach(({ b, s }) => {
+        const lv = lastVisit(b);
+        const parts = [...new Set(b.visits.map(v => daypart(v.ts)))].sort().map(i => DAYPART[i]);
+        add(s.strasse + ', ' + s.ort, `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">Nr. ${esc(b.nr)} · ${esc(b.name)}</div>
+          <div class="s" style="white-space:normal">zuletzt ${whenTxt(lv.ts)} · ${b.visits.length}× versucht (${parts.join(', ')})${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill p-wa">Nicht da</span></div>`);
+      });
+  } else if (ui.listMode === 'kontakte') {
     const rows = [];
     S.bells.filter(hit).forEach(b => b.visits.forEach(v => { if (v.level >= 1) rows.push({ b, v }); }));
     rows.sort((x, y) => y.v.ts - x.v.ts);
@@ -402,9 +580,9 @@ function fillList() {
           <span class="pill ${f.after ? 'p-li' : f.type === 'termin' ? 'p-ac' : 'p-bl'}">${f.gcal ? '📅 ' : ''}${f.after ? 'Kunde' : f.type === 'termin' ? 'Termin' : 'WV'}</span></div>`);
       });
   }
-  $('#lst').innerHTML = order.length
-    ? order.map(k => `<h2${k === 'Überfällig' ? ' style="color:var(--ac)"' : ''}>${k}</h2><div class="card">${groups[k].join('')}</div>`).join('')
-    : `<p class="muted">${q ? 'Nichts gefunden.' : ui.listMode === 'kontakte' ? 'Noch niemanden angetroffen.' : 'Keine offenen Termine.'}</p>`;
+  $('#lst').innerHTML = (order.length && ui.listMode === 'nochmal' ? '<p class="muted" style="margin:0 2px">Tipp: Versuch eine andere Tageszeit als beim letzten Mal.</p>' : '') + (order.length
+    ? order.map(k => `<h2${k === 'Überfällig' ? ' style="color:var(--ac)"' : ''}>${esc(k)}</h2><div class="card">${groups[k].join('')}</div>`).join('')
+    : `<p class="muted">${q ? 'Nichts gefunden.' : ui.listMode === 'kontakte' ? 'Noch niemanden angetroffen.' : ui.listMode === 'nochmal' ? 'Niemand offen: Alle, bei denen du geklingelt hast, waren schon da.' : 'Keine offenen Termine.'}</p>`);
   bindGo();
 }
 
@@ -548,10 +726,12 @@ function viewSettings() {
     <h2>So funktioniert's</h2>
     <div class="card muted">
       <p style="margin-top:0">📍 <b>Hier starten</b> erkennt die Straße und lädt die Hausnummern aus OpenStreetMap. Dafür geht nur dein Standort raus, keine Namen.</p>
-      <p>🔔 Pro Haus <b>+ Klingel</b>, Namen eintippen oder einsprechen, dann antippen, wie weit du gekommen bist.</p>
+      <p>🔔 Pro Haus <b>+ Klingel</b>, Namen eintippen oder einsprechen, dann antippen, wie weit du gekommen bist. In der Straße siehst du bei jeder Klingel sofort den Stand.</p>
+      <p>🚪 <b>Tür-Modus</b> (in der Straße): Nummer für Nummer, ein Tipp pro Tür, springt selbst weiter. Vertippt? „Rückgängig“ antippen.</p>
+      <p>🔁 <b>Nochmal klingeln</b> (Start oder Liste) zeigt alle, die nicht da waren, mit dem letzten Versuch.</p>
       <p style="margin-bottom:0">📅 Termine und Wiedervorlagen tauchen am Tag selbst oben unter „Heute fällig“ auf.</p>
     </div>
-    <p class="muted" style="text-align:center">Laufliste · Version 4</p>`;
+    <p class="muted" style="text-align:center">Laufliste · Version 5</p>`;
   $('#gsave').onclick = () => { g.gClientId = $('#gcid').value.trim(); save(); gcalPreload(); toast(g.gClientId ? 'Gespeichert' : 'Entfernt'); viewSettings(); };
   $('#gtest').onclick = async () => {
     if (!gcalId()) { toast('Erst die Client-ID speichern.'); return; }
@@ -573,7 +753,7 @@ function viewSettings() {
     try {
       const d = JSON.parse(await f.text());
       if (d.v !== 1 || !Array.isArray(d.bells)) throw 0;
-      if (!confirm('Sicherung laden? Die jetzigen Daten auf diesem Handy werden dabei ersetzt.')) return;
+      if (!await askSure('Sicher, dass Sie die Sicherung laden wollen?', 'Die jetzigen Daten auf diesem Handy werden dabei ersetzt. Speicher vorher eine Sicherung, wenn du unsicher bist.', 'Ja, Sicherung laden')) return;
       S = d; save(); toast('Sicherung geladen'); go('#/');
     } catch (err) { toast('Das ist keine Laufliste-Sicherung.'); }
   };
