@@ -7,17 +7,52 @@ const STEP_ONE = ['WE', 'angetroffen', 'reingekommen', 'Beratung', 'Abschluss'];
 const PRODUCTS = ['Kabel', 'CableMax', 'GigaTV', 'Mobil', 'FamilyCard', 'DSL', 'Glasfaser', 'GigaCube', 'Upsell'];
 const OUTCOMES = { kein: 'Kein Interesse', nie: 'Nicht mehr klingeln', termin: 'Termin', wv: 'Wiedervorlage' };
 
+// Was aus einem Termin geworden ist (steht in b.history, bleibt für Statistik und PDF erhalten)
+const RESULTS = { abschluss: 'Abschluss', kein: 'kein Abschluss', ausgefallen: 'nicht stattgefunden', wv: 'Wiedervorlage danach', erledigt: 'erledigt' };
+const RES_CLS = { abschluss: 'p-ok', kein: 'p-ac', ausgefallen: 'p-wa', wv: 'p-bl', erledigt: 'p-li' };
+const KTYP = { neu: 'Neukunde', bestand: 'Bestandskunde' };
+// Kopien der Daten, die die App selbst anlegt (als Datei speicherbar unter „Mehr“)
+const COPY_V5 = 'laufliste-kopie-vor-v6', COPY_IMPORT = 'laufliste-kopie-vor-laden', COPY_BAD = 'laufliste-kopie-unlesbar';
+
 let S = load();
-const ui = { open: {}, side: 'alle', period: 'tag', listMode: 'termine', q: '' };
+const ui = { open: {}, side: 'alle', period: 'tag', listMode: 'termine', q: '', sq: '', hotArea: '*', months: {} };
+migrate();
 
 function load() {
+  const raw = localStorage.getItem(KEY);
   try {
-    const d = JSON.parse(localStorage.getItem(KEY));
+    const d = JSON.parse(raw);
     if (d && d.v === 1) return d;
   } catch (e) {}
+  // Unlesbare Daten nie überschreiben, ohne sie vorher beiseitezulegen
+  if (raw) keepCopy(COPY_BAD + '-' + Date.now(), raw);
   return { v: 1, streets: [], bells: [], settings: { goalsOn: false, goals: [60, 30, 15, 5, 2] } };
 }
-function save() { localStorage.setItem(KEY, JSON.stringify(S)); }
+function keepCopy(key, raw) {
+  try { localStorage.setItem(key, raw); return true; } catch (e) { return false; }
+}
+// Nur ergänzen, nie etwas entfernen oder umbenennen: ältere Versionen und Sicherungen müssen lesbar bleiben.
+function migrate() {
+  const raw = localStorage.getItem(KEY);
+  if (raw && S.bells.length && !S.settings.v6) keepCopy(COPY_V5, raw);
+  let changed = false;
+  S.bells.forEach(b => {
+    // Alte Termine wissen nicht, wann sie gelegt wurden: letzter Kontakt an der Tür kommt dem am nächsten
+    if (b.followUp && !b.followUp.made) {
+      const v = [...b.visits].reverse().find(x => x.level >= 1);
+      b.followUp.made = v ? v.ts : b.created || Date.now(); changed = true;
+    }
+  });
+  if (S.bells.length && !S.settings.v6) { S.settings.v6 = true; changed = true; }
+  if (changed) save();
+}
+function save() {
+  const raw = JSON.stringify(S);
+  try { localStorage.setItem(KEY, raw); return; } catch (e) {}
+  // Speicher voll: die Kopie von vor dem Update macht Platz, die echten Daten gehen vor
+  localStorage.removeItem(COPY_V5);
+  try { localStorage.setItem(KEY, raw); } catch (e) { toast('Speicher voll! Bitte unter „Mehr“ eine Sicherung speichern.'); }
+}
 
 // ---------- Helfer ----------
 const $ = s => document.querySelector(s);
@@ -38,6 +73,8 @@ const street = id => S.streets.find(s => s.id === id);
 const bell = id => S.bells.find(b => b.id === id);
 const bellsOf = (sid, nr) => S.bells.filter(b => b.streetId === sid && (nr === undefined || b.nr === nr));
 const todayVisit = b => b.visits.find(v => ymd(v.ts) === today());
+const ortOf = s => (s && s.ort) || 'Ohne Ort';
+const pct = (part, whole) => whole ? Math.round(part / whole * 100) + ' %' : '–';
 const lastVisit = b => b.visits[b.visits.length - 1];
 
 function toast(msg) {
@@ -50,13 +87,92 @@ function toast(msg) {
 function bellStatus(b) {
   if (b.outcome === 'nie') return ['Nicht klingeln', 'p-dk'];
   const lv = Math.max(-1, ...b.visits.map(v => v.level));
-  if (lv === 4) return b.followUp ? ['Abschluss · Termin ' + deShort(b.followUp.date), 'p-li'] : ['Abschluss', 'p-ok'];
+  const last = (b.history || []).filter(a => a.type === 'termin' && !a.after).pop();
+  if (lv === 4) return b.followUp ? ['Abschluss · Termin ' + deShort(b.followUp.date), 'p-li'] : [last && last.result === 'abschluss' ? 'Termin → Abschluss' : 'Abschluss', 'p-ok'];
   if (b.followUp) return [(b.followUp.type === 'termin' ? 'Termin ' : 'WV ') + deShort(b.followUp.date), 'p-bl'];
-  if (b.outcome === 'kein') return ['Kein Interesse', 'p-ac'];
+  if (b.outcome === 'kein') return [last && last.result === 'kein' ? 'Termin → kein Abschluss' : 'Kein Interesse', 'p-ac'];
+  if (last && last.result === 'ausgefallen') return ['Termin ausgefallen', 'p-wa'];
   if (lv === 0) { const n = b.visits.length; return [n > 1 ? n + '× nicht da' : 'Nicht da', 'p-wa']; }
   if (lv >= 1) return [LEVELS[lv], ''];
   return ['offen', ''];
 }
+// Farbige Marken: HOTSALE, Neukunde, Bestandskunde
+function tags(b) {
+  return (b.hot ? '<span class="tag t-hot">🔥 HOTSALE</span>' : '') + (KTYP[b.ktyp] ? `<span class="tag t-${b.ktyp}">${KTYP[b.ktyp]}</span>` : '');
+}
+const hotCls = b => b.hot ? ' hot' : '';
+// Kurztext für Listen: erst die HOTSALE-Beschreibung, dann die Bemerkung
+const info = b => [b.hot && b.hotNote, b.note].filter(Boolean).map(x => ' · ' + esc(x)).join('');
+
+// ---------- Termine abhaken: der Termin bleibt mit Ergebnis im Verlauf stehen ----------
+function resolveAppt(b, result) {
+  const f = b.followUp; if (!f) return;
+  if (f.after && result !== 'ausgefallen') result = 'erledigt';
+  const e = { ...f, resolved: Date.now(), result };
+  // Künftige Termine auch aus dem Google Kalender nehmen, vergangene bleiben dort stehen
+  if (f.gcal && f.date > today()) { gcalDelete(f.gcal); delete e.gcal; delete e.gcalDirty; }
+  (b.history = b.history || []).push(e);
+  b.followUp = null;
+}
+// Vertippt: heute abgehakten Termin wieder öffnen
+function reopenAppt(b, result) {
+  const h = b.history || [], e = h[h.length - 1];
+  if (b.followUp || !e || e.result !== result || ymd(e.resolved) !== today()) return;
+  const { resolved, result: _, ...f } = e;
+  h.pop(); b.followUp = f;
+}
+function setVisit(b, level) {
+  const v = todayVisit(b);
+  if (v) v.level = Math.max(v.level, level); else b.visits.push({ ts: Date.now(), level });
+}
+function finishAppt(b, result) {
+  if (result === 'versehen') dropFollowUp(b);
+  else {
+    const after = b.followUp.after;
+    resolveAppt(b, result);
+    if (!after && result === 'abschluss') { setVisit(b, 4); b.outcome = null; }
+    if (!after && result === 'kein') { setVisit(b, 1); b.outcome = 'kein'; b.outcomeTs = Date.now(); }
+  }
+  b.closed = b.visits.some(x => x.level === 4) || b.outcome === 'kein' || b.outcome === 'nie';
+}
+const resultChoices = f => f.after ? [['erledigt', 'Erledigt', 'r-ok'], ['ausgefallen', 'Nicht stattgefunden', 'r-wa']]
+  : [['abschluss', '✓ Abschluss', 'r-ok'], ['kein', '✗ Kein Abschluss', 'r-ac'], ['ausgefallen', 'Nicht stattgefunden', 'r-wa']];
+const apptName = f => f.type === 'termin' ? (f.after ? 'Kundentermin' : 'Termin') : 'Wiedervorlage';
+const apptWhen = f => deShort(f.date) + (f.time ? ' ' + f.time : '');
+function askResult(b) {
+  const f = b.followUp;
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'modal';
+    d.innerHTML = `<div class="box"><h3>Was ist mit dem Eintrag „${apptName(f)} ${apptWhen(f)}“?</h3><p class="muted">Das Ergebnis bleibt im Verlauf und im PDF stehen.</p>
+      ${resultChoices(f).map(([k, l, c]) => `<button class="full ${c}" data-r="${k}" style="margin-top:8px">${l}</button>`).join('')}
+      <button class="full" data-r="versehen" style="margin-top:8px">War ein Versehen, nicht mitzählen</button>
+      <button class="full" data-r="" style="margin-top:8px">Abbrechen</button></div>`;
+    document.body.appendChild(d);
+    const done = v => { d.remove(); res(v); };
+    d.querySelectorAll('[data-r]').forEach(x => x.onclick = () => done(x.dataset.r));
+    d.onclick = e => { if (e.target === d) done(''); };
+  });
+}
+// Alle echten Termine (ohne Wiedervorlagen und ohne Kundentermine nach Abschluss), offen und abgehakt
+function allAppts() {
+  return S.bells.flatMap(b => [...(b.history || []), ...(b.followUp ? [b.followUp] : [])].filter(a => a.type === 'termin' && !a.after).map(a => ({ b, a })));
+}
+
+// ---------- Suche ----------
+const norm = x => String(x ?? '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/str(asse|\.)/g, 'str');
+// Alle Wörter müssen passen; Zahlen treffen Hausnummer oder PLZ von vorne ("12" findet 12a, nicht 112)
+function matcher(q) {
+  const words = norm(q).split(/[\s,]+/).filter(Boolean);
+  return (s, b) => {
+    s = s || {};
+    const txt = norm([s.strasse, s.ort, b && b.name, b && b.note, b && b.hotNote].join(' '));
+    return words.every(w => /^\d/.test(w)
+      ? (b && norm(b.nr).replace(/\s/g, '').startsWith(w)) || String(s.plz || '').startsWith(w) || txt.split(/[\s,]+/).some(x => x.startsWith(w))
+      : txt.includes(w));
+  };
+}
+
 // Grobe Art einer Klingel: abschluss, kein, termin, angetroffen, nichtda, offen
 function bellKind(b) {
   if (b.visits.some(v => v.level === 4)) return 'abschluss';
@@ -64,6 +180,11 @@ function bellKind(b) {
   if (b.followUp) return 'termin';
   const lv = Math.max(-1, ...b.visits.map(v => v.level));
   return lv === 0 ? 'nichtda' : lv >= 1 ? 'angetroffen' : 'offen';
+}
+// Gebiet, in dem man gerade unterwegs ist: Ort der zuletzt benutzten Straße
+function currentOrt() {
+  const s = S.streets.reduce((m, x) => !m || (x.lastUsed || 0) > (m.lastUsed || 0) ? x : m, null);
+  return s ? ortOf(s) : '*';
 }
 const nochmal = () => S.bells.filter(b => bellKind(b) === 'nichtda' && street(b.streetId));
 // "heute 18:10", "gestern 18:10" oder "Di 09.12., 18:10"
@@ -111,8 +232,11 @@ function render() {
   if (p === 's' && street(a)) viewStreet(a);
   else if (p === 'k' && bell(a)) viewBell(a);
   else if (p === 't' && street(a)) viewDoor(a);
-  else if (p === 'liste') { tab = 'liste'; viewList(); }
+  else if (p === 'liste') { tab = 'liste'; if (['hot', 'nochmal'].includes(ui.listMode)) ui.listMode = 'termine'; viewList(); }
   else if (p === 'nochmal') { tab = 'liste'; ui.listMode = 'nochmal'; viewList(); }
+  else if (p === 'hot') { tab = 'liste'; ui.listMode = 'hot'; viewList(); }
+  else if (p === 'suche') { tab = 'suche'; viewSearch(); }
+  else if (p === 'bericht' && a && b) { tab = 'stat'; viewReport(a, b); }
   else if (p === 'stat') { tab = 'stat'; viewStats(); }
   else if (p === 'druck') { tab = 'stat'; viewPrint(a || today()); }
   else if (p === 'einst') { tab = 'einst'; viewSettings(); }
@@ -129,23 +253,30 @@ function viewStart() {
   const soon = S.bells.filter(b => b.followUp && b.followUp.date > t)
     .sort((x, y) => (x.followUp.date + (x.followUp.time || '')).localeCompare(y.followUp.date + (y.followUp.time || '')));
   // Straßen nach Ort gruppieren, zuletzt benutzter Ort zuerst
+  const until = addDays(t, S.settings.soonDays || 7);
+  const near = soon.filter(b => b.followUp.date <= until), later = soon.length - near.length;
   const byOrt = {};
-  S.streets.forEach(s => { const o = s.ort || 'Ohne Ort'; (byOrt[o] = byOrt[o] || []).push(s); });
+  S.streets.forEach(s => { const o = ortOf(s); (byOrt[o] = byOrt[o] || []).push(s); });
   const last = o => Math.max(...byOrt[o].map(s => s.lastUsed || 0));
   const orte = Object.keys(byOrt).sort((a, b) => last(b) - last(a));
   if (!(ui.openOrt in byOrt) && ui.openOrt !== '') ui.openOrt = orte[0];
-  const nm = nochmal().length;
+  const area = currentOrt();
+  const nm = nochmal().filter(b => ortOf(street(b.streetId)) === area).length;
+  const hot = S.bells.filter(b => b.hot && ['offen', 'nichtda'].includes(bellKind(b))).length;
   const c = countDay(t);
   $('#app').innerHTML = `
     <h1>Laufliste</h1>
     <p class="sub">${wd(t)}, ${deDate(t)} · heute ${c[0]} Türen, ${c[4]} ${c[4] === 1 ? 'Abschluss' : 'Abschlüsse'}</p>
     <button class="prim" id="here">📍 Hier starten</button>
     <p id="hereMsg" class="muted" style="margin:6px 2px 0"></p>
+    <button class="full searchbtn" data-go="#/suche">🔍 Name oder Adresse suchen</button>
     ${due.length ? `<h2>Heute fällig</h2><div class="card due">${due.map(fuRow).join('')}</div>` : ''}
-    ${soon.length ? `<h2>Demnächst</h2><div class="card">${soon.slice(0, 3).map(fuRow).join('')}
-      <div class="row" data-go="#/liste"><span class="muted">Alle ${soon.length + due.length} Termine ansehen</span><span class="pill">›</span></div></div>` : ''}
+    ${soon.length ? `<h2>Demnächst</h2><div class="card">${near.slice(0, 5).map(fuRow).join('')}
+      <div class="row" data-go="#/liste"><span class="muted">${near.length ? `Alle ${soon.length + due.length} Termine ansehen` : `Nichts in den nächsten ${S.settings.soonDays || 7} Tagen`}${later ? ` · ${later} später` : ''}</span><span class="pill">›</span></div></div>` : ''}
+    ${hot ? `<div class="card"><div class="row hot" data-go="#/hot"><div class="l"><div class="t">🔥 HOTSALE</div>
+      <div class="s">${hot} ${hot === 1 ? 'Kunde' : 'Kunden'} noch nicht angetroffen</div></div><span class="pill">›</span></div></div>` : ''}
     ${nm ? `<div class="card"><div class="row" data-go="#/nochmal"><div class="l"><div class="t">🔁 Nochmal klingeln</div>
-      <div class="s">${nm} ${nm === 1 ? 'Klingel' : 'Klingeln'} nicht angetroffen</div></div><span class="pill p-wa">›</span></div></div>` : ''}
+      <div class="s">${nm} ${nm === 1 ? 'Klingel' : 'Klingeln'} in ${esc(area)} nicht angetroffen</div></div><span class="pill p-wa">›</span></div></div>` : ''}
     <h2>Orte und Straßen</h2>
     ${orte.length ? orte.map(o => {
       const open = ui.openOrt === o;
@@ -159,7 +290,7 @@ function viewStart() {
     <details class="card"><summary class="muted">Straße von Hand suchen</summary>
       <label>Straße</label><input id="mStr" placeholder="Kaiserstraße" autocomplete="off">
       <label>Ort</label><input id="mOrt" placeholder="Karlsruhe" autocomplete="off">
-      <button class="full" id="mGo" style="margin-top:10px">Hausnummern laden</button>
+      <button class="full enter" id="mGo" style="margin-top:10px">Hausnummern laden</button>
       <p id="mMsg" class="muted"></p>
     </details>`;
   $('#here').onclick = startHere;
@@ -172,11 +303,15 @@ function viewStart() {
 function fuRow(b) {
   const s = street(b.streetId) || {};
   const f = b.followUp;
-  return `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name || 'Klingel')} · ${esc(s.strasse)} ${esc(b.nr)}</div>
-    <div class="s">${f.type === 'termin' ? 'Termin' : 'Wiedervorlage'} ${wd(f.date)} ${deShort(f.date)}${f.time ? ', ' + f.time + ' Uhr' : ''}${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill p-bl">›</span></div>`;
+  return `<div class="row${hotCls(b)}" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name || 'Klingel')} · ${esc(s.strasse)} ${esc(b.nr)}</div>${tags(b)}
+    <div class="s">${f.type === 'termin' ? 'Termin' : 'Wiedervorlage'} ${wd(f.date)} ${deShort(f.date)}${f.time ? ', ' + f.time + ' Uhr' : ''}${info(b)}</div></div><span class="pill p-bl">›</span></div>`;
 }
 function bindGo() {
-  document.querySelectorAll('[data-go]').forEach(el => el.onclick = () => go(el.dataset.go));
+  document.querySelectorAll('[data-go]').forEach(el => el.onclick = () => {
+    // Von der Klingel geht „Zurück“ dahin, wo man herkam
+    if (el.dataset.go.startsWith('#/k/')) ui.backTo = /^#\/[st]\//.test(location.hash) ? null : location.hash || '#/';
+    go(el.dataset.go);
+  });
 }
 
 // ---------- Straße laden (OpenStreetMap) ----------
@@ -211,6 +346,7 @@ async function startManual() {
   } catch (e) { msg.textContent = 'Keine Verbindung. Versuch es gleich noch mal.'; }
 }
 async function openOrCreate(strasse, ort, plz, lat, lon, msg) {
+  ui.area = undefined; ui.plz = '';
   let s = S.streets.find(x => x.strasse === strasse && (x.plz === plz || x.ort === ort));
   if (s) { s.lastUsed = Date.now(); save(); go('#/s/' + s.id); return; }
   msg.textContent = `${strasse}: lade Hausnummern …`;
@@ -278,7 +414,7 @@ function viewStreet(id) {
     <a class="back" href="#/">‹ Start</a>
     <h1>${esc(s.strasse)}</h1>
     <p class="sub">${esc(s.plz)} ${esc(s.ort)} · ${sum.text}</p>
-    <div class="add" style="margin-top:0"><input id="newNr" placeholder="Neue Nr.: 12a, 1-40 oder 5a-l" autocomplete="off"><button id="addNr">+ Nr.</button></div>
+    <div class="add" style="margin-top:0"><input id="newNr" placeholder="Neue Nr.: 12a, 1-40 oder 5a-l" autocomplete="off"><button id="addNr" class="enter">+ Nr.</button></div>
     ${s.houses.length ? `<button class="prim" id="door" style="margin-top:10px">🚪 Tür-Modus${ui.side === 'nichtda' ? ': nur Nicht da' : ui.side === 'offen' ? ': nur offene' : ''}</button>` : ''}
     <div class="seg">${[['alle', 'Alle'], ['offen', 'Noch offen'], ['nichtda', 'Nicht da' + (sum.c.nichtda ? ' (' + sum.c.nichtda + ')' : '')]].map(([k, l]) => `<button data-side="${k}" class="${ui.side === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     ${list.map(n => houseCard(s, n, only)).join('') || `<p class="muted">${s.houses.length ? 'Hier ist gerade nichts.' : 'Keine Hausnummern aus der Karte. Trag oben eine ein oder gleich mehrere, z. B. 1-40.'}</p>`}
@@ -286,7 +422,7 @@ function viewStreet(id) {
       <p class="muted" style="margin:8px 0 0">Eine Nummer oder mehrere, z. B. 1a-j. Nummern mit Klingeln bleiben stehen.</p>
       <div class="add"><input id="rmNr" placeholder="1a-j" autocomplete="off"><button id="rmGo">Entfernen</button></div></details>
     <details class="card"><summary class="muted">Ort ändern</summary>
-      <div class="add"><input id="ortEd" value="${esc(s.ort)}" autocomplete="off"><button id="ortSave">OK</button></div></details>
+      <div class="add"><input id="ortEd" value="${esc(s.ort)}" autocomplete="off"><button id="ortSave" class="enter">OK</button></div></details>
     <div class="grid2" style="margin-top:6px">
       <button id="reload">Nummern neu laden</button>
       <button id="delStreet" style="color:var(--ac)">Straße löschen</button>
@@ -390,12 +526,12 @@ function houseCard(s, nr, only) {
   return `<div class="house swipe"><div class="sw-bg"><button data-trash="${esc(nr)}" aria-label="Nr. ${esc(nr)} löschen">🗑</button><button data-trash="${esc(nr)}" aria-label="Nr. ${esc(nr)} löschen">🗑</button></div><div class="sw-fg"><div class="hd" data-nr="${esc(nr)}"><b>Nr. ${esc(nr)}</b>
     ${all.length ? '' : '<span class="muted" style="flex:1">noch keine Klingel</span>'}<span class="pill">${open ? '× schließen' : '+ Klingel'}</span></div>
     ${bs.length ? `<div class="bells">${bs.map(bellRow).join('')}</div>` : ''}
-    ${open ? `<div class="bd"><div class="add"><input placeholder="Name vom Klingelschild" autocomplete="off"><button class="mic" data-mic aria-label="Sprechen">🎤</button><button data-addbell="${esc(nr)}">+</button></div>${all.length ? '' : `<button class="full" data-rmnr="${esc(nr)}" style="margin-top:8px;color:var(--ac)">Nr. ${esc(nr)} entfernen</button>`}</div>` : ''}</div></div>`;
+    ${open ? `<div class="bd"><div class="add"><input placeholder="Name vom Klingelschild" autocomplete="off"><button class="mic" data-mic aria-label="Sprechen">🎤</button><button class="enter" data-addbell="${esc(nr)}" aria-label="Klingel eintragen">✓</button></div>${all.length ? '' : `<button class="full" data-rmnr="${esc(nr)}" style="margin-top:8px;color:var(--ac)">Nr. ${esc(nr)} entfernen</button>`}</div>` : ''}</div></div>`;
 }
 function bellRow(b) {
   const [t, c] = bellStatus(b); const lv = lastVisit(b);
-  return `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>
-    <div class="s">${lv ? whenTxt(lv.ts) : 'noch nicht geklingelt'}${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill ${c}">${t}</span></div>`;
+  return `<div class="row${hotCls(b)}" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>${tags(b)}
+    <div class="s">${lv ? whenTxt(lv.ts) : 'noch nicht geklingelt'}${info(b)}</div></div><span class="pill ${c}">${t}</span></div>`;
 }
 
 // ---------- Tür-Modus: eine Tür nach der anderen, große Knöpfe, nichts tippen ----------
@@ -434,7 +570,8 @@ function viewDoor(id) {
       <button data-act="nd" class="b-nd">Nicht da</button><button data-act="kein" class="b-kein">Kein Interesse</button>
       <button data-act="an">Angetroffen</button><button data-act="termin" class="b-ter">Termin</button>
     </div>
-    <button class="full" id="dMore" style="margin-top:8px">Rein · Beratung · Abschluss ›</button>`;
+    <button class="full" id="dMore" style="margin-top:8px">Rein · Beratung · Abschluss ›</button>
+    <button class="full hotbtn${cur && cur.hot ? ' on' : ''}" id="dHot" style="margin-top:8px">🔥 HOTSALE${cur && cur.hot ? ' ansehen' : ' markieren'} ›</button>`;
   const move = n => { d.nr = n; d.sel = null; viewDoor(id); };
   $('#dPrev').onclick = () => i && move(hs[i - 1]);
   $('#dNext').onclick = () => i < hs.length - 1 && move(hs[i + 1]);
@@ -456,8 +593,8 @@ function viewDoor(id) {
     if (k === 'nd') { if (v) v.level = 0; else b.visits.push({ ts: Date.now(), level: 0 }); }
     else {
       if (v) v.level = Math.max(v.level, 1); else b.visits.push({ ts: Date.now(), level: 1 });
-      if (k === 'kein') { b.outcome = 'kein'; dropFollowUp(b); }
-      if (k === 'termin' && !b.followUp) { const t = new Date(); t.setDate(t.getDate() + 1); b.followUp = { type: 'termin', date: ymd(t), time: '' }; b.outcome = null; }
+      if (k === 'kein') { b.outcome = 'kein'; b.outcomeTs = Date.now(); resolveAppt(b, 'kein'); }
+      if (k === 'termin' && !b.followUp) { const t = new Date(); t.setDate(t.getDate() + 1); b.followUp = { type: 'termin', date: ymd(t), time: '', made: Date.now() }; b.outcome = null; }
     }
     b.closed = b.visits.some(x => x.level === 4) || b.outcome === 'kein' || b.outcome === 'nie';
     save();
@@ -473,6 +610,7 @@ function viewDoor(id) {
     else if (i < hs.length - 1) move(hs[i + 1]);
     else { d.sel = b.id; viewDoor(id); }
   });
+  $('#dHot').onclick = () => { const { b } = getBell(); b.hot = true; save(); ui.backTo = '#/t/' + id; go('#/k/' + b.id); };
   $('#dMore').onclick = () => { const { b } = getBell(); save(); ui.backTo = '#/t/' + id; go('#/k/' + b.id); };
 }
 function undoToast(msg, undo) {
@@ -489,10 +627,19 @@ function viewBell(id) {
   const b = bell(id), s = street(b.streetId);
   const v = todayVisit(b);
   const f = b.followUp || {};
+  const back = ui.backTo || '#/s/' + s.id;
+  const backName = !ui.backTo ? esc(s.strasse) : { t: 'Tür-Modus', liste: 'Liste', nochmal: 'Nicht da', hot: 'HOTSALE', suche: 'Suche' }[back.split('/')[1]] || 'Start';
   $('#app').innerHTML = `
-    <a class="back" href="${ui.backTo || '#/s/' + s.id}">‹ ${ui.backTo ? 'Tür-Modus' : esc(s.strasse)}</a>
+    <a class="back" href="${back}">‹ ${backName}</a>
     <div class="add" style="margin-top:4px"><input id="name" value="${esc(b.name)}" style="font-size:20px;font-weight:600"><button class="mic" id="nameMic" aria-label="Sprechen">🎤</button></div>
     <p class="sub" style="margin-top:6px">Nr. ${esc(b.nr)} · ${esc(s.strasse)}${v ? ' · heute ' + hm(v.ts) + ' Uhr' : ''}</p>
+    <div class="grid2 marks">
+      <button id="hot" class="hotbtn${b.hot ? ' on' : ''}">🔥 HOTSALE</button>
+      ${Object.entries(KTYP).map(([k, l]) => `<button data-kt="${k}" class="k-${k}${b.ktyp === k ? ' on' : ''}">${l}</button>`).join('')}</div>
+    ${b.hot ? `<div class="hotbox"><label for="hotNote">Was geht hier?</label>
+      <div class="add" style="margin-top:0"><textarea id="hotNote" placeholder="Vertrag läuft im März aus, will Glasfaser">${esc(b.hotNote || '')}</textarea><button class="mic" id="hotMic" aria-label="Sprechen">🎤</button></div></div>` : ''}
+    ${b.followUp && f.date <= today() ? `<div class="card due" style="margin-top:12px"><b>Wie ist der Eintrag „${apptName(f)} ${apptWhen(f)}“ ausgegangen?</b>
+      ${resultChoices(f).map(([k, l, c]) => `<button class="full ${c}" data-res="${k}" style="margin-top:8px">${l}</button>`).join('')}</div>` : ''}
     <h2>Wie weit bist du heute gekommen?</h2>
     <div class="grid2 steps">${LEVELS.map((l, i) => `<button data-lv="${i}" class="${v && v.level === i ? 'on' : ''} ${i === 4 ? 'win' : ''}" ${i === 4 ? 'style="grid-column:span 2"' : ''}>${l}</button>`).join('')}</div>
     ${v && v.level === 4 || b.products.length ? `<h2>Was hat er genommen?</h2><div class="chips">${PRODUCTS.map(p => `<button data-pr="${p}" class="${b.products.includes(p) ? 'on' : ''}">${p}</button>`).join('')}</div>` : ''}
@@ -501,15 +648,25 @@ function viewBell(id) {
     ${b.followUp ? `<div class="card" style="margin-top:10px">${f.after ? '<p class="muted" style="margin:0 0 4px">Termin mit Kunde nach Abschluss · im Kalender lila</p>' : ''}
       <div class="grid2"><div><label>Datum</label><input type="date" id="fuDate" value="${f.date || ''}"></div>
       <div><label>Uhrzeit</label><input type="time" id="fuTime" value="${f.time || ''}"></div></div>
-      <button class="full" id="ics" style="margin-top:10px">${!f.gcal ? '📅 In Google Kalender eintragen' : f.gcalDirty ? '📅 Im Google Kalender ändern' : '✓ Im Google Kalender · neu senden'}</button></div>` : ''}
+      <button class="full" id="ics" style="margin-top:10px">${!f.gcal ? '📅 In Google Kalender eintragen' : f.gcalDirty ? '📅 Im Google Kalender ändern' : '✓ Im Google Kalender · neu senden'}</button>
+      <button class="full" id="fuDone" style="margin-top:8px">${apptName(f)} abhaken oder löschen …</button></div>` : ''}
     <h2>Bemerkung</h2>
     <div class="add" style="margin-top:0"><textarea id="note" placeholder="Ehemann ab 17 Uhr da">${esc(b.note)}</textarea><button class="mic" id="noteMic" aria-label="Sprechen">🎤</button></div>
+    ${(b.history || []).length ? `<h2>Termin-Verlauf</h2><div class="card">${[...b.history].reverse().map(a => `<div class="row" style="cursor:default"><div class="l"><div>${apptName(a)} ${wd(a.date)} ${apptWhen(a)}</div>
+      <div class="s">vereinbart ${deShort(ymd(a.made))} · abgehakt ${deShort(ymd(a.resolved))}</div></div><span class="pill ${RES_CLS[a.result] || ''}">${RESULTS[a.result] || ''}</span></div>`).join('')}</div>` : ''}
     ${b.visits.length ? `<h2>Besuche</h2><div class="card">${[...b.visits].reverse().map(x => `<div class="row" style="cursor:default"><span>${wd(ymd(x.ts))} ${deShort(ymd(x.ts))} · ${hm(x.ts)} Uhr</span><span class="pill">${LEVELS[x.level]}</span></div>`).join('')}</div>` : ''}
+    <a class="btn prim" href="${back}" style="margin-top:16px">✓ Fertig</a>
     <button class="full" id="delBell" style="margin-top:16px;color:var(--ac)">Klingel löschen</button>`;
 
   const upd = (fn, rerender = true) => { fn(); save(); if (rerender) { ui.keepScroll = scrollY; viewBell(id); } };
   $('#name').onchange = e => upd(() => b.name = e.target.value.trim() || b.name, false);
   $('#note').oninput = e => upd(() => b.note = e.target.value, false);
+  $('#hot').onclick = () => upd(() => b.hot = !b.hot);
+  document.querySelectorAll('[data-kt]').forEach(x => x.onclick = () => upd(() => b.ktyp = b.ktyp === x.dataset.kt ? null : x.dataset.kt));
+  if ($('#hotNote')) { $('#hotNote').oninput = e => upd(() => b.hotNote = e.target.value, false); setupMic($('#hotMic'), $('#hotNote')); }
+  document.querySelectorAll('[data-res]').forEach(x => x.onclick = () => upd(() => finishAppt(b, x.dataset.res)));
+  const askDone = async () => { const x = await askResult(b); if (x) upd(() => finishAppt(b, x)); };
+  if ($('#fuDone')) $('#fuDone').onclick = askDone;
   setupMic($('#nameMic'), $('#name'));
   setupMic($('#noteMic'), $('#note'));
   document.querySelectorAll('[data-lv]').forEach(btn => btn.onclick = () => upd(() => {
@@ -519,25 +676,29 @@ function viewBell(id) {
     else if (cur) cur.level = lv;
     else b.visits.push({ ts: Date.now(), level: lv });
     b.closed = b.visits.some(x => x.level === 4) || b.outcome === 'kein' || b.outcome === 'nie';
-    if (lv === 4 && todayVisit(b)?.level === 4 && b.followUp && !b.followUp.after) dropFollowUp(b);
+    if (lv === 4 && todayVisit(b)?.level === 4 && b.followUp && !b.followUp.after) resolveAppt(b, 'abschluss');
+    if (todayVisit(b)?.level !== 4) reopenAppt(b, 'abschluss');
   }));
   document.querySelectorAll('[data-pr]').forEach(btn => btn.onclick = () => upd(() => {
     const p = btn.dataset.pr;
     b.products = b.products.includes(p) ? b.products.filter(x => x !== p) : [...b.products, p];
   }));
-  document.querySelectorAll('[data-out]').forEach(btn => btn.onclick = () => upd(() => {
+  document.querySelectorAll('[data-out]').forEach(btn => btn.onclick = () => b.followUp && b.followUp.type === btn.dataset.out ? askDone() : upd(() => {
     const k = btn.dataset.out;
     if (k === 'termin' || k === 'wv') {
-      if (b.followUp && b.followUp.type === k) { dropFollowUp(b); return; }
+      // Termin war schon und wird zur Wiedervorlage: der Termin bleibt im Verlauf
+      if (k === 'wv' && b.followUp && b.followUp.date <= today()) resolveAppt(b, 'wv');
       const d = new Date(); d.setDate(d.getDate() + (k === 'termin' ? 1 : 7));
       const old = b.followUp || {};
-      b.followUp = { type: k, date: old.date || ymd(d), time: old.time || '', gcal: old.gcal, gcalDirty: !!old.gcal };
+      b.followUp = { type: k, date: old.date || ymd(d), time: old.time || '', gcal: old.gcal, gcalDirty: !!old.gcal, made: old.made || Date.now() };
       b.outcome = null; b.closed = b.visits.some(x => x.level === 4);
       b.followUp.after = b.closed;
       if (!todayVisit(b)) b.visits.push({ ts: Date.now(), level: 1 });
     } else {
       b.outcome = b.outcome === k ? null : k;
-      if (b.outcome) { dropFollowUp(b); if (!todayVisit(b)) b.visits.push({ ts: Date.now(), level: 1 }); }
+      b.outcomeTs = b.outcome ? Date.now() : null;
+      if (!b.outcome) reopenAppt(b, 'kein');
+      if (b.outcome) { resolveAppt(b, 'kein'); if (!todayVisit(b)) b.visits.push({ ts: Date.now(), level: 1 }); }
       b.closed = !!b.outcome || b.visits.some(x => x.level === 4);
     }
   }));
@@ -589,27 +750,63 @@ function dayLabel(k) {
 function viewList() {
   $('#app').innerHTML = `
     <h1>Liste</h1>
-    <div class="seg">${[['termine', 'Termine'], ['kontakte', 'Angetroffen'], ['nochmal', 'Nochmal klingeln']].map(([k, l]) => `<button data-lm="${k}" class="${ui.listMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="seg">${[['termine', 'Termine'], ['hot', '🔥 Hot'], ['nochmal', 'Nicht da'], ['kontakte', 'Angetroffen']].map(([k, l]) => `<button data-lm="${k}" class="${ui.listMode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <input id="q" type="search" placeholder="Name oder Straße suchen" value="${esc(ui.q || '')}" autocomplete="off">
+    <div id="area"></div>
     <div id="lst" style="margin-top:10px"></div>`;
-  document.querySelectorAll('[data-lm]').forEach(b => b.onclick = () => { ui.listMode = b.dataset.lm; viewList(); });
+  document.querySelectorAll('[data-lm]').forEach(b => b.onclick = () => {
+    ui.listMode = b.dataset.lm;
+    history.replaceState(null, '', { nochmal: '#/nochmal', hot: '#/hot' }[ui.listMode] || '#/liste'); viewList();
+  });
   $('#q').oninput = e => { ui.q = e.target.value; fillList(); };
   fillList();
 }
+// Gebiet wählen: Ort, bei mehreren Postleitzahlen auch die. Gibt die gefilterten Klingeln zurück.
+function areaFilter(bs, hotList) {
+  let ort = hotList ? ui.hotArea : ui.area ?? currentOrt();
+  const count = (list, key) => list.reduce((m, b) => { const k = key(street(b.streetId)); m[k] = (m[k] || 0) + 1; return m; }, {});
+  const orte = count(bs, ortOf);
+  if (ort !== '*' && !(ort in orte)) orte[ort] = 0;
+  const inOrt = ort === '*' ? bs : bs.filter(b => ortOf(street(b.streetId)) === ort);
+  const plzs = ort === '*' ? {} : count(inOrt, s => s.plz || 'ohne PLZ');
+  const showPlz = Object.keys(plzs).length > 1;
+  const plz = showPlz && ui.plz in plzs ? ui.plz : '';
+  const last = o => Math.max(0, ...S.streets.filter(s => ortOf(s) === o).map(s => s.lastUsed || 0));
+  const names = Object.keys(orte).sort((a, b) => last(b) - last(a));
+  $('#area').innerHTML = !bs.length ? '' : `<label>Gebiet</label><div class="chips">${names.map(o => `<button data-area="${esc(o)}" class="${o === ort ? 'on' : ''}">${esc(o)} (${orte[o]})</button>`).join('')}<button data-area="*" class="${ort === '*' ? 'on' : ''}">Alle (${bs.length})</button></div>
+    ${showPlz ? `<div class="chips" style="margin-top:6px"><button data-plz="" class="${plz ? '' : 'on'}">Alle PLZ</button>${Object.keys(plzs).sort().map(z => `<button data-plz="${esc(z)}" class="${z === plz ? 'on' : ''}">${esc(z)} (${plzs[z]})</button>`).join('')}</div>` : ''}`;
+  document.querySelectorAll('[data-area]').forEach(x => x.onclick = () => { ui[hotList ? 'hotArea' : 'area'] = x.dataset.area; ui.plz = ''; fillList(); });
+  document.querySelectorAll('[data-plz]').forEach(x => x.onclick = () => { ui.plz = x.dataset.plz; fillList(); });
+  return plz ? inOrt.filter(b => (street(b.streetId).plz || 'ohne PLZ') === plz) : inOrt;
+}
+const HOT_GROUPS = [['Noch nicht angetroffen', ['offen', 'nichtda']], ['Angetroffen', ['angetroffen']], ['Termin steht', ['termin']], ['Abschluss', ['abschluss']], ['Kein Interesse', ['kein']]];
+// Ein Treffer mit Name, Marken, Adresse und Stand (HOTSALE-Liste und Suche)
+function hitRow(b) {
+  const s = street(b.streetId) || {}, [t, c] = bellStatus(b);
+  return `<div class="row${hotCls(b)}" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>${tags(b)}
+    <div class="s wrap">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)}${info(b)}</div></div><span class="pill ${c}">${t}</span></div>`;
+}
+const byAddress = (x, y) => { const a = street(x.streetId) || {}, b = street(y.streetId) || {}; return natSort(ortOf(a) + '|' + a.strasse, ortOf(b) + '|' + b.strasse) || natSort(x.nr, y.nr); };
+
 function fillList() {
-  const q = (ui.q || '').toLowerCase().trim();
-  const hit = b => { const s = street(b.streetId) || {}; return !q || (b.name + ' ' + s.strasse + ' ' + b.nr + ' ' + s.ort + ' ' + (b.note || '')).toLowerCase().includes(q); };
+  $('#area').innerHTML = '';
+  const q = (ui.q || '').trim(), match = matcher(q);
+  const hit = b => match(street(b.streetId), b);
+  const until = addDays(today(), S.settings.soonDays || 7);
   const groups = {}; const order = [];
   const add = (k, html) => { if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(html); };
-  if (ui.listMode === 'nochmal') {
+  if (ui.listMode === 'hot') {
+    const list = areaFilter(S.bells.filter(b => b.hot && street(b.streetId) && hit(b)), true).sort(byAddress);
+    HOT_GROUPS.forEach(([name, kinds]) => list.filter(b => kinds.includes(bellKind(b))).forEach(b => add(name, hitRow(b))));
+  } else if (ui.listMode === 'nochmal') {
     // Alle Klingeln, an denen bisher nie jemand aufgemacht hat, nach Ort und Straße
-    nochmal().filter(hit).map(b => ({ b, s: street(b.streetId) }))
+    areaFilter(nochmal().filter(hit)).map(b => ({ b, s: street(b.streetId) }))
       .sort((x, y) => natSort(x.s.ort + '|' + x.s.strasse, y.s.ort + '|' + y.s.strasse) || natSort(x.b.nr, y.b.nr))
       .forEach(({ b, s }) => {
         const lv = lastVisit(b);
         const parts = [...new Set(b.visits.map(v => daypart(v.ts)))].sort().map(i => DAYPART[i]);
-        add(s.strasse + ', ' + s.ort, `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">Nr. ${esc(b.nr)} · ${esc(b.name)}</div>
-          <div class="s" style="white-space:normal">zuletzt ${whenTxt(lv.ts)} · ${b.visits.length}× versucht (${parts.join(', ')})${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill p-wa">Nicht da</span></div>`);
+        add(s.strasse + ', ' + s.ort, `<div class="row${hotCls(b)}" data-go="#/k/${b.id}"><div class="l"><div class="t">Nr. ${esc(b.nr)} · ${esc(b.name)}</div>${tags(b)}
+          <div class="s" style="white-space:normal">zuletzt ${whenTxt(lv.ts)} · ${b.visits.length}× versucht (${parts.join(', ')})${info(b)}</div></div><span class="pill p-wa">Nicht da</span></div>`);
       });
   } else if (ui.listMode === 'kontakte') {
     const rows = [];
@@ -618,22 +815,44 @@ function fillList() {
     rows.forEach(({ b, v }) => {
       const s = street(b.streetId) || {}; const k = ymd(v.ts);
       const [st, cls] = v.level === 4 ? ['Abschluss', 'p-ok'] : [LEVELS[v.level], v.level === 3 ? 'p-bl' : ''];
-      add(k === today() ? 'Heute' : wd(k) + ', ' + deDate(k), `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>
-        <div class="s">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)} · ${hm(v.ts)} Uhr${b.note ? ' · ' + esc(b.note) : ''}</div></div><span class="pill ${cls}">${st}</span></div>`);
+      add(k === today() ? 'Heute' : wd(k) + ', ' + deDate(k), `<div class="row${hotCls(b)}" data-go="#/k/${b.id}"><div class="l"><div class="t">${esc(b.name)}</div>${tags(b)}
+        <div class="s">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)} · ${hm(v.ts)} Uhr${info(b)}</div></div><span class="pill ${cls}">${st}</span></div>`);
     });
   } else {
     S.bells.filter(b => b.followUp && hit(b))
       .sort((x, y) => (x.followUp.date + (x.followUp.time || '99')).localeCompare(y.followUp.date + (y.followUp.time || '99')))
       .forEach(b => {
         const s = street(b.streetId) || {}, f = b.followUp;
-        add(dayLabel(f.date), `<div class="row" data-go="#/k/${b.id}"><div class="l"><div class="t">${f.time ? f.time + ' · ' : ''}${esc(b.name)}</div>
-          <div class="s">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)}${f.date < today() ? ' · ' + deShort(f.date) : ''}${b.note ? ' · ' + esc(b.note) : ''}</div></div>
+        const far = f.date > until;
+        add(far ? 'Später' : dayLabel(f.date), `<div class="row${hotCls(b)}" data-go="#/k/${b.id}"><div class="l"><div class="t">${far ? wd(f.date) + ' ' + deDate(f.date) + ' · ' : ''}${f.time ? f.time + ' · ' : ''}${esc(b.name)}</div>${tags(b)}
+          <div class="s">${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)}${f.date < today() ? ' · ' + deShort(f.date) : ''}${info(b)}</div></div>
           <span class="pill ${f.after ? 'p-li' : f.type === 'termin' ? 'p-ac' : 'p-bl'}">${f.gcal ? '📅 ' : ''}${f.after ? 'Kunde' : f.type === 'termin' ? 'Termin' : 'WV'}</span></div>`);
       });
   }
   $('#lst').innerHTML = (order.length && ui.listMode === 'nochmal' ? '<p class="muted" style="margin:0 2px">Tipp: Versuch eine andere Tageszeit als beim letzten Mal.</p>' : '') + (order.length
-    ? order.map(k => `<h2${k === 'Überfällig' ? ' style="color:var(--ac)"' : ''}>${esc(k)}</h2><div class="card">${groups[k].join('')}</div>`).join('')
-    : `<p class="muted">${q ? 'Nichts gefunden.' : ui.listMode === 'kontakte' ? 'Noch niemanden angetroffen.' : ui.listMode === 'nochmal' ? 'Niemand offen: Alle, bei denen du geklingelt hast, waren schon da.' : 'Keine offenen Termine.'}</p>`);
+    ? order.map(k => k === 'Später' ? `<details class="card" ${q || order.length === 1 ? 'open' : ''}><summary class="muted">Später (${groups[k].length})</summary>${groups[k].join('')}</details>` : `<h2${k === 'Überfällig' ? ' style="color:var(--ac)"' : ''}>${esc(k)}</h2><div class="card">${groups[k].join('')}</div>`).join('')
+    : `<p class="muted">${q ? 'Nichts gefunden.' : ui.listMode === 'kontakte' ? 'Noch niemanden angetroffen.' : ui.listMode === 'hot' ? 'Noch kein HOTSALE. Öffne eine Klingel und tipp auf 🔥 HOTSALE.' : ui.listMode === 'nochmal' ? 'Hier ist niemand offen: Alle, bei denen du geklingelt hast, waren schon da.' : 'Keine offenen Termine.'}</p>`);
+  bindGo();
+}
+
+// ---------- Suche über alles ----------
+function viewSearch() {
+  $('#app').innerHTML = `
+    <h1>Suche</h1>
+    <input id="sq" type="search" placeholder="Name, Straße, Nr. oder Ort" value="${esc(ui.sq)}" autocomplete="off">
+    <div id="res" style="margin-top:10px"></div>`;
+  $('#sq').oninput = e => { ui.sq = e.target.value; fillSearch(); };
+  fillSearch();
+  if (!ui.sq) $('#sq').focus();
+}
+function fillSearch() {
+  const q = ui.sq.trim(), match = matcher(q), MAX = 100;
+  if (!q) { $('#res').innerHTML = '<p class="muted">Zum Beispiel „Müller“ oder „Kaiserstr 12“. Bemerkungen werden mit durchsucht.</p>'; return; }
+  const streets = S.streets.filter(s => match(s)).sort((a, b) => natSort(a.strasse, b.strasse));
+  const bells = S.bells.filter(b => match(street(b.streetId), b)).sort((a, b) => !!b.hot - !!a.hot || byAddress(a, b));
+  $('#res').innerHTML = (bells.length ? `<h2>Kunden (${bells.length})</h2><div class="card">${bells.slice(0, MAX).map(hitRow).join('')}</div>${bells.length > MAX ? `<p class="muted">Die ersten ${MAX}. Tipp mehr ein, um einzugrenzen.</p>` : ''}` : '')
+    + (streets.length ? `<h2>Straßen</h2><div class="card">${streets.slice(0, MAX).map(s => `<div class="row" data-go="#/s/${s.id}"><div class="l"><div class="t">${esc(s.strasse)}</div><div class="s">${esc(s.plz)} ${esc(s.ort)}</div></div><span class="pill">›</span></div>`).join('')}</div>` : '')
+    || '<p class="muted">Nichts gefunden.</p>';
   bindGo();
 }
 
@@ -664,15 +883,15 @@ function addDays(k, n) { const d = new Date(k + 'T12:00'); d.setDate(d.getDate()
 function funnelSvg(c) {
   const goals = S.settings.goalsOn ? S.settings.goals : null;
   const W = 320, rows = [0, 1, 2, 3, 4];
-  const widths = [320, 268, 216, 164, 112];
-  const fills = ['#efeeea', '#e6e4de', '#dcdad2', '#f6d5d2', '#d4342c'];
-  const txt = ['#1d1d1b', '#1d1d1b', '#1d1d1b', '#8f1f19', '#ffffff'];
+  const widths = [320, 280, 240, 200, 160];
   let y = 0, out = '';
   rows.forEach(i => {
-    const w = widths[i], h = i === 4 ? 58 : 44, x = (W - w) / 2;
-    out += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${fills[i]}"/>`;
+    const w = widths[i], h = 50, x = (W - w) / 2;
+    out += `<rect class="f${i}" x="${x}" y="${y}" width="${w}" height="${h}" rx="6"/>`;
     const label = `${c[i]} ${(c[i] === 1 ? STEP_ONE : STEP_NAMES)[i]}${goals ? ` (${goals[i]})` : ''}`;
-    out += `<text x="${W / 2}" y="${y + h / 2 + 5}" text-anchor="middle" font-size="${i === 4 ? 17 : 15}" font-weight="${i === 4 ? 700 : 500}" fill="${txt[i]}">${label}</text>`;
+    const two = i && c[0];
+    out += `<text class="f${i}" x="${W / 2}" y="${y + (two ? 22 : 30)}" text-anchor="middle" font-size="15" font-weight="${i === 4 ? 700 : 500}">${label}</text>`;
+    if (two) out += `<text class="f${i}" x="${W / 2}" y="${y + 40}" text-anchor="middle" font-size="13">${pct(c[i], c[0])}</text>`;
     y += h + 6;
   });
   return `<svg class="funnel" viewBox="0 0 ${W} ${y}" role="img" aria-label="Trichter">${out}</svg>`;
@@ -699,29 +918,119 @@ function viewStats() {
     <h1>Statistik</h1>
     <div class="seg">${[['tag', 'Heute'], ['woche', 'Woche'], ['monat', 'Monat'], ['alles', 'Gesamt']].map(([k, l]) => `<button data-p="${k}" class="${ui.period === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="card">${funnelSvg(c)}
+      ${c[0] ? '<p class="muted" style="text-align:center">Prozent: Anteil an allen Türen (WE)</p>' : ''}
       ${cmp(c[0], p && p[0], 'Türen')}${cmp(c[4], p && p[4], 'Abschlüsse')}${cmp(c[3], p && p[3], 'Beratungen')}</div>
     ${c[0] ? `<h2>Deine Quoten</h2><div class="card">
       ${rate(c[1], c[0], 'Tür geht auf')}${rate(c[2], c[1], 'Reingekommen')}${rate(c[3], c[2], 'Beratung daraus')}${rate(c[4], c[3], 'Abschluss aus Beratung')}</div>` : '<p class="muted">Noch keine Türen in diesem Zeitraum. Los geht\'s!</p>'}
+    ${apptStats(from, to)}
     ${best && best.c[4] ? `<h2>Dein Rekord</h2><div class="card"><div class="row" data-go="#/druck/${best.k}"><span>${wd(best.k)} ${deDate(best.k)}</span><span class="pill p-ok">${best.c[4]} Abschl. · ${best.c[3]} Ber.</span></div></div>` : ''}
-    <h2>Tage</h2><div class="card">${days.length ? days.slice(0, 30).map(k => {
-      const x = countLevels(Object.values(m[k]));
-      return `<div class="row" data-go="#/druck/${k}"><div class="l"><div class="t">${wd(k)} ${deDate(k)}</div><div class="s">${x[0]} WE · ${x[1]} angetr. · ${x[2]} rein · ${x[3]} Ber. · ${x[4]} Abschl.</div></div><span class="pill">PDF ›</span></div>`;
-    }).join('') : '<p class="muted" style="margin:4px">Noch keine Tage.</p>'}</div>`;
+    <h2>Tage und PDFs</h2>${dayArchive(m, days)}`;
+  document.querySelectorAll('[data-month]').forEach(h => h.onclick = () => {
+    const k = h.dataset.month; ui.months[k] = !(ui.months[k] ?? k === t.slice(0, 7)); const y = scrollY; viewStats(); window.scrollTo(0, y);
+  });
   document.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { ui.period = b.dataset.p; viewStats(); });
   bindGo();
 }
+const inRange = (ts, from, to) => { const k = ymd(ts); return k >= from && k <= to; };
+// Termine im Zeitraum: wie viele vereinbart, und wie die abgehakten ausgegangen sind
+function apptCounts(from, to) {
+  const all = allAppts(), done = all.filter(({ a }) => a.resolved && inRange(a.resolved, from, to));
+  const n = r => done.filter(({ a }) => a.result === r).length;
+  return { made: all.filter(({ a }) => inRange(a.made, from, to)).length, done: done.length, open: all.filter(({ a }) => !a.resolved).length,
+    res: ['abschluss', 'kein', 'ausgefallen', 'wv'].map(r => [r, n(r)]).filter(([r, x]) => x || r === 'abschluss' || r === 'kein') };
+}
+function apptStats(from, to) {
+  const x = apptCounts(from, to);
+  if (!x.made && !x.done && !x.open) return '';
+  const row = (l, v, c = '') => `<div class="row" style="cursor:default"><span>${l}</span><span class="pill ${c}">${v}</span></div>`;
+  return `<h2>Termine</h2><div class="card">${row('Neu vereinbart', x.made)}
+    ${x.done ? x.res.map(([r, n]) => row('Termin → ' + RESULTS[r], `${n} · ${pct(n, x.done)}`, RES_CLS[r])).join('') : ''}
+    <div class="row" data-go="#/liste"><span>Insgesamt noch offen</span><span class="pill">${x.open} ›</span></div></div>`;
+}
+// Kalenderwoche nach ISO
+function isoWeek(k) {
+  const d = new Date(k + 'T12:00'); d.setDate(d.getDate() + 3 - (d.getDay() + 6) % 7);
+  const j4 = new Date(d.getFullYear(), 0, 4, 12);
+  return 1 + Math.round(((d - j4) / 864e5 - 3 + (j4.getDay() + 6) % 7) / 7);
+}
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const monthName = k => MONTHS[+k.slice(5, 7) - 1] + ' ' + k.slice(0, 4);
+const monthEnd = k => ymd(new Date(+k.slice(0, 4), +k.slice(5, 7), 0, 12));
+const dayLine = x => `${x[0]} WE · ${x[1]} angetr. (${pct(x[1], x[0])}) · ${x[3]} Ber. · ${x[4]} Abschl. (${pct(x[4], x[0])})`;
+// Alle Tage nach Monat und Woche sortiert, mit einem PDF pro Tag, Woche und Monat
+function dayArchive(m, days) {
+  if (!days.length) return '<div class="card"><p class="muted" style="margin:4px">Noch keine Tage.</p></div>';
+  const sum = ks => countLevels(ks.flatMap(k => Object.values(m[k])));
+  const group = (ks, key) => ks.reduce((g, k) => { const x = key(k); (g[x] = g[x] || []).push(k); return g; }, {});
+  const months = group(days, k => k.slice(0, 7));
+  return Object.keys(months).sort().reverse().map(mo => {
+    const ks = months[mo], open = ui.months[mo] ?? mo === today().slice(0, 7);
+    const weeks = group(ks, weekStart);
+    return `<div class="ort"><div class="ohd" data-month="${mo}"><div class="l"><div class="t">${monthName(mo)}</div>
+      <div class="s">${ks.length} ${ks.length === 1 ? 'Tag' : 'Tage'} · ${dayLine(sum(ks))}</div></div><span class="pill">${open ? '▾' : '▸'}</span></div>
+      ${open ? `<div class="obd"><button class="full enter" data-go="#/bericht/${mo}-01/${monthEnd(mo)}" style="margin:10px 0">${monthName(mo)} als ein PDF</button>
+      ${Object.keys(weeks).sort().reverse().map(w => `<div class="week"><div class="l"><b>KW ${isoWeek(w)}</b> <span class="muted">${deShort(w)} bis ${deShort(addDays(w, 6))}</span></div><button data-go="#/bericht/${w}/${addDays(w, 6)}">Woche PDF</button></div>
+        ${weeks[w].map(k => `<div class="row" data-go="#/druck/${k}"><div class="l"><div class="t">${wd(k)} ${deDate(k)}</div><div class="s">${dayLine(countLevels(Object.values(m[k])))}</div></div><span class="pill">PDF ›</span></div>`).join('')}`).join('')}</div>` : ''}</div>`;
+  }).join('');
+}
+// Sammelbericht für Woche oder Monat: eine Zeile pro Tag, dazu Termine und Abschlüsse
+function viewReport(from, to) {
+  const m = dayLevels(), days = Object.keys(m).filter(k => k >= from && k <= to).sort();
+  const c = countRange(from, to), x = apptCounts(from, to);
+  const line = (l, n) => `<tr><td>${l}</td><td class="c">${n[0]}</td>${[1, 2, 3, 4].map(i => `<td class="c">${n[i]} <small>(${pct(n[i], n[0])})</small></td>`).join('')}</tr>`;
+  const who = b => { const s = street(b.streetId) || {}; return `<td>${esc(b.name)}</td><td>${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)}</td>`; };
+  const appts = allAppts().filter(({ a }) => inRange(a.made, from, to) || (a.resolved && inRange(a.resolved, from, to))).sort((p, q) => (p.a.date + (p.a.time || '')).localeCompare(q.a.date + (q.a.time || '')));
+  const wins = S.bells.flatMap(b => b.visits.filter(v => v.level === 4 && inRange(v.ts, from, to)).map(v => ({ b, v }))).sort((p, q) => p.v.ts - q.v.ts);
+  const month = from.endsWith('-01') && to === monthEnd(from);
+  $('#app').innerHTML = `
+    <a class="back noprint" href="#/stat">‹ Statistik</a>
+    <h1>${month ? monthName(from) : 'KW ' + isoWeek(from)}</h1>
+    <p class="sub">${deDate(from)} bis ${deDate(to)}</p>
+    ${days.length ? `<div style="overflow-x:auto"><table class="print"><thead><tr><th>Tag</th>${STEP_NAMES.map(n => `<th>${n}</th>`).join('')}</tr></thead><tbody>
+      ${days.map(k => line(wd(k) + ' ' + deDate(k), countLevels(Object.values(m[k])))).join('')}${line('<b>Gesamt</b>', c)}</tbody></table></div>` : '<p class="muted">In diesem Zeitraum gibt es keine Einträge.</p>'}
+    ${appts.length ? `<h2>Termine</h2><p class="sub">${x.made} vereinbart${x.done ? ' · ' + x.res.map(([r, n]) => `${n} ${RESULTS[r]} (${pct(n, x.done)})`).join(' · ') : ''}</p>
+      <div style="overflow-x:auto"><table class="print"><thead><tr><th>Termin</th><th>Name</th><th>Adresse</th><th>vereinbart</th><th>Ergebnis</th></tr></thead><tbody>
+      ${appts.map(({ b, a }) => `<tr><td>${apptWhen(a)}</td>${who(b)}<td>${deShort(ymd(a.made))}</td><td>${a.resolved ? RESULTS[a.result] + ' (' + deShort(ymd(a.resolved)) + ')' : 'noch offen'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${wins.length ? `<h2>Abschlüsse</h2><div style="overflow-x:auto"><table class="print"><thead><tr><th>Tag</th><th>Name</th><th>Adresse</th><th>Produkte</th></tr></thead><tbody>
+      ${wins.map(({ b, v }) => `<tr><td>${deShort(ymd(v.ts))}</td>${who(b)}<td>${esc(b.products.join(' + '))}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <button class="prim noprint" style="margin-top:16px" onclick="window.print()">Als PDF speichern / drucken</button>`;
+}
+// Was an Tag k an dieser Klingel war, und was später daraus wurde
+function dayRemarks(b, k, lv) {
+  const rem = [];
+  if (b.hot) rem.push('HOTSALE' + (b.hotNote ? ': ' + b.hotNote : ''));
+  if (KTYP[b.ktyp]) rem.push(KTYP[b.ktyp]);
+  if (lv >= 0) rem.push(LEVELS[lv]);
+  if (b.products.length && lv === 4) rem.push(b.products.join(' + '));
+  let told = false; // Ergebnis steht schon beim Termin
+  [...(b.history || []), ...(b.followUp ? [b.followUp] : [])].forEach(a => {
+    const made = ymd(a.made), res = a.resolved && ymd(a.resolved);
+    if (made !== k && res !== k && a.resolved) return;
+    if (!a.resolved && made > k) return;
+    const end = !a.resolved ? '' : ' → ' + RESULTS[a.result] + (res !== k ? ' (' + deShort(res) + ')' : '');
+    if (a.result === 'kein') told = true;
+    rem.push(apptName(a) + ' ' + apptWhen(a) + end);
+  });
+  if (b.outcome && !(told && b.outcome === 'kein')) {
+    const o = b.outcomeTs && ymd(b.outcomeTs);
+    rem.push((o && o > k ? 'später (' + deShort(o) + '): ' : '') + OUTCOMES[b.outcome]);
+  }
+  if (b.note) rem.push(b.note);
+  return rem;
+}
 function rate(part, whole, word) {
   if (!whole) return '';
-  const pct = Math.round(part / whole * 100);
+  const p = Math.round(part / whole * 100);
   const every = part ? whole / part : 0;
-  const txt = !part ? '' : pct >= 85 ? ' · fast jedes Mal' : every >= 1.5 ? ` · jede ${Math.round(every)}.` : '';
-  return `<div class="row" style="cursor:default"><span>${word}</span><span class="pill">${pct} %${txt}</span></div>`;
+  const txt = !part ? '' : p >= 85 ? ' · fast jedes Mal' : every >= 1.5 ? ` · jede ${Math.round(every)}.` : '';
+  return `<div class="row" style="cursor:default"><span>${word}</span><span class="pill">${p} %${txt}</span></div>`;
 }
 
 // ---------- Tagesliste zum Drucken / PDF ----------
 function viewPrint(k) {
   const m = dayLevels()[k] || {};
-  const ids = Object.keys(m);
+  // Auch Klingeln, an denen an dem Tag nur ein Termin abgehakt wurde
+  const ids = [...new Set([...Object.keys(m), ...S.bells.filter(b => (b.history || []).some(a => ymd(a.resolved) === k)).map(b => b.id)])];
   const byStreet = {};
   ids.forEach(id => { const b = bell(id); if (!b) return; (byStreet[b.streetId] = byStreet[b.streetId] || []).push(b); });
   const c = countLevels(Object.values(m));
@@ -734,12 +1043,7 @@ function viewPrint(k) {
       const vs = b.visits.filter(v => ymd(v.ts) === k);
       const parts = {}; vs.forEach(v => { const i = daypart(v.ts); if (!parts[i]) parts[i] = hm(v.ts); });
       const lv = Math.max(...vs.map(v => v.level));
-      const rem = [];
-      if (lv >= 0) rem.push(LEVELS[lv]);
-      if (b.products.length && lv === 4) rem.push(b.products.join(' + '));
-      if (b.outcome) rem.push(OUTCOMES[b.outcome]);
-      if (b.followUp) rem.push((b.followUp.type === 'termin' ? 'Termin ' : 'WV ') + deShort(b.followUp.date) + (b.followUp.time ? ' ' + b.followUp.time : ''));
-      if (b.note) rem.push(b.note);
+      const rem = dayRemarks(b, k, lv);
       return `<tr><td>${esc(b.nr)}</td><td>${esc(b.name)}</td>${[0, 1, 2].map(i => `<td class="c">${parts[i] || ''}</td>`).join('')}<td class="c">${b.closed ? '✓' : ''}</td><td>${esc(rem.join(' · '))}</td></tr>`;
     }).join('')}</tbody></table></div>`;
   }).join('');
@@ -747,7 +1051,7 @@ function viewPrint(k) {
     <a class="back noprint" href="#/stat">‹ Statistik</a>
     <h1>Tages-Laufliste</h1>
     ${blocks || '<p class="muted">An diesem Tag gibt es keine Einträge.</p>'}
-    <div class="printfoot"><span><b>WE:</b> ${c[0]}</span><span><b>angetroffen:</b> ${c[1]}</span><span><b>reingekommen:</b> ${c[2]}</span><span><b>Beratungen:</b> ${c[3]}</span><span><b>Abschlüsse:</b> ${c[4]}</span></div>
+    <div class="printfoot"><span><b>WE:</b> ${c[0]}</span><span><b>angetroffen:</b> ${c[1]} (${pct(c[1], c[0])})</span><span><b>reingekommen:</b> ${c[2]} (${pct(c[2], c[0])})</span><span><b>Beratungen:</b> ${c[3]} (${pct(c[3], c[0])})</span><span><b>Abschlüsse:</b> ${c[4]} (${pct(c[4], c[0])})</span></div>
     <button class="prim noprint" style="margin-top:16px" onclick="window.print()">Als PDF speichern / drucken</button>
     <p class="muted noprint">Im Druckfenster „Als PDF sichern“ bzw. „Teilen“ wählen.</p>`;
 }
@@ -755,8 +1059,14 @@ function viewPrint(k) {
 // ---------- Einstellungen ----------
 function viewSettings() {
   const g = S.settings;
+  const copies = Object.keys(localStorage).map(k => [k, k === COPY_V5 ? 'Stand vor Version 6' : k === COPY_IMPORT ? 'Stand vor dem letzten Laden' : k.startsWith(COPY_BAD) ? 'Unlesbare alte Daten' : '']).filter(x => x[1]);
   $('#app').innerHTML = `
     <h1>Mehr</h1>
+    <h2>Aussehen</h2>
+    <div class="seg">${[['hell', '☀️ Hell'], ['dunkel', '🌙 Dunkel'], ['auto', 'Wie Handy']].map(([k, l]) => `<button data-theme-set="${k}" class="${(g.theme || 'hell') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <h2>„Demnächst“ zeigt Termine der nächsten</h2>
+    <div class="seg">${[7, 14, 30].map(n => `<button data-soon="${n}" class="${(g.soonDays || 7) === n ? 'on' : ''}">${n} Tage</button>`).join('')}</div>
+    <h2>Ziele</h2>
     <div class="card">
       <label style="display:flex;align-items:center;gap:10px;color:var(--tx);margin:0"><input type="checkbox" id="goalsOn" style="width:auto" ${g.goalsOn ? 'checked' : ''}> Ziele im Trichter zeigen</label>
       ${g.goalsOn ? `<div class="grid3" style="margin-top:8px">${STEP_NAMES.map((n, i) => `<div><label>${n}</label><input type="number" inputmode="numeric" min="0" data-goal="${i}" value="${g.goals[i]}"></div>`).join('')}</div>` : '<p class="muted">Aus. Schalt sie ein, wenn du so weit bist.</p>'}
@@ -765,13 +1075,14 @@ function viewSettings() {
     <div class="card">
       <p class="muted" style="margin-top:0">${gcalId() ? 'Verbunden: Termine gehen direkt in deinen Google Kalender, in Rot.' : 'Noch nicht eingerichtet. Bis dahin öffnet „In Google Kalender eintragen“ den Kalender mit dem fertigen Termin, du tippst nur auf Speichern (Farbe dann von Hand).'}</p>
       <label>Client-ID</label><input id="gcid" value="${esc(g.gClientId || '')}" placeholder="123…apps.googleusercontent.com" autocomplete="off">
-      <div class="grid2" style="margin-top:8px"><button id="gsave">Speichern</button><button id="gtest">Verbindung testen</button></div>
+      <div class="grid2" style="margin-top:8px"><button id="gsave" class="enter">Speichern</button><button id="gtest">Verbindung testen</button></div>
       <p class="muted" style="margin-bottom:0">Name, Adresse und Bemerkung des Termins landen dabei in deinem Google Kalender.</p>
     </div>
     <h2>Sicherung</h2>
     <div class="card">
       <p class="muted" style="margin-top:0">Deine Daten liegen nur auf diesem Handy. Speicher ab und zu eine Sicherung, falls das Handy verloren geht.</p>
       <div class="grid2"><button id="exp">Sicherung speichern</button><button id="imp">Sicherung laden</button></div>
+      ${copies.map(([k, l]) => `<button class="full" data-copy="${esc(k)}" style="margin-top:8px">${l} als Datei speichern</button>`).join('')}
       <input type="file" id="impFile" accept="application/json,.json" style="display:none">
     </div>
     <h2>So funktioniert's</h2>
@@ -779,10 +1090,15 @@ function viewSettings() {
       <p style="margin-top:0">📍 <b>Hier starten</b> erkennt die Straße und lädt die Hausnummern aus OpenStreetMap. Dafür geht nur dein Standort raus, keine Namen.</p>
       <p>🔔 Pro Haus <b>+ Klingel</b>, Namen eintippen oder einsprechen, dann antippen, wie weit du gekommen bist. In der Straße siehst du bei jeder Klingel sofort den Stand.</p>
       <p>🚪 <b>Tür-Modus</b> (in der Straße): Nummer für Nummer, ein Tipp pro Tür, springt selbst weiter. Vertippt? „Rückgängig“ antippen.</p>
-      <p>🔁 <b>Nochmal klingeln</b> (Start oder Liste) zeigt alle, die nicht da waren, mit dem letzten Versuch.</p>
+      <p>🔁 <b>Nochmal klingeln</b> (Start oder Liste) zeigt alle, die nicht da waren, in dem Ort, in dem du zuletzt warst. Andere Orte kannst du oben antippen.</p>
+      <p>🔥 <b>HOTSALE</b> markierst du in der Klingel und schreibst dazu, was geht. Alle zusammen stehen unter Liste.</p>
+      <p>✓ <b>Termin abhaken</b>: Abschluss, kein Abschluss oder nicht stattgefunden. Das steht dann in Statistik und PDF.</p>
       <p style="margin-bottom:0">📅 Termine und Wiedervorlagen tauchen am Tag selbst oben unter „Heute fällig“ auf.</p>
     </div>
-    <p class="muted" style="text-align:center">Laufliste · Version 5.1</p>`;
+    <p class="muted" style="text-align:center">Laufliste · Version 6</p>`;
+  document.querySelectorAll('[data-theme-set]').forEach(x => x.onclick = () => { g.theme = x.dataset.themeSet; save(); applyTheme(); viewSettings(); });
+  document.querySelectorAll('[data-soon]').forEach(x => x.onclick = () => { g.soonDays = +x.dataset.soon; save(); viewSettings(); });
+  document.querySelectorAll('[data-copy]').forEach(x => x.onclick = () => download(localStorage.getItem(x.dataset.copy), x.dataset.copy + '.json'));
   $('#gsave').onclick = () => { g.gClientId = $('#gcid').value.trim(); save(); gcalPreload(); toast(g.gClientId ? 'Gespeichert' : 'Entfernt'); viewSettings(); };
   $('#gtest').onclick = async () => {
     if (!gcalId()) { toast('Erst die Client-ID speichern.'); return; }
@@ -792,12 +1108,7 @@ function viewSettings() {
   gcalPreload();
   $('#goalsOn').onchange = e => { g.goalsOn = e.target.checked; save(); viewSettings(); };
   document.querySelectorAll('[data-goal]').forEach(i => i.onchange = () => { g.goals[+i.dataset.goal] = Math.max(0, +i.value || 0); save(); });
-  $('#exp').onclick = () => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' }));
-    a.download = 'laufliste-sicherung-' + today() + '.json';
-    document.body.appendChild(a); a.click(); a.remove();
-  };
+  $('#exp').onclick = () => download(JSON.stringify(S), 'laufliste-sicherung-' + today() + '.json');
   $('#imp').onclick = () => $('#impFile').click();
   $('#impFile').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -805,9 +1116,28 @@ function viewSettings() {
       const d = JSON.parse(await f.text());
       if (d.v !== 1 || !Array.isArray(d.bells)) throw 0;
       if (!await askSure('Sicher, dass Sie die Sicherung laden wollen?', 'Die jetzigen Daten auf diesem Handy werden dabei ersetzt. Speicher vorher eine Sicherung, wenn du unsicher bist.', 'Ja, Sicherung laden')) return;
-      S = d; save(); toast('Sicherung geladen'); go('#/');
+      if (S.bells.length && !keepCopy(COPY_IMPORT, JSON.stringify(S)) && !await askSure('Kein Platz für eine Kopie der jetzigen Daten', 'Wenn du weitermachst, sind die jetzigen Daten weg. Brich ab und speichere vorher eine Sicherung.', 'Trotzdem laden')) return;
+      S = d; S.settings = S.settings || { goalsOn: false, goals: [60, 30, 15, 5, 2] }; S.settings.v6 = true; save(); migrate(); applyTheme(); toast('Sicherung geladen'); go('#/');
     } catch (err) { toast('Das ist keine Laufliste-Sicherung.'); }
   };
 }
+function download(txt, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
 
+// ---------- Hell / Dunkel ----------
+const darkMq = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const th = S.settings.theme || 'hell', dark = th === 'dunkel' || (th === 'auto' && darkMq.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name=theme-color]').content = dark ? '#1f1f1d' : '#ffffff';
+}
+darkMq.addEventListener?.('change', applyTheme);
+
+// Browser bitten, die Daten bei Platzmangel nicht von selbst wegzuräumen
+navigator.storage?.persist?.().catch(() => {});
+applyTheme();
 render();
