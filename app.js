@@ -226,6 +226,7 @@ function askSure(title, text, yes) {
 function go(h) { location.hash = h; }
 window.addEventListener('hashchange', render);
 function render() {
+  document.title = 'Laufliste';
   const h = location.hash.replace(/^#\/?/, '');
   const [p, a, b] = h.split('/').map(decodeURIComponent);
   let tab = 'start';
@@ -981,25 +982,25 @@ function viewReport(from, to) {
   const who = b => { const s = street(b.streetId) || {}; return `<td>${esc(b.name)}</td><td>${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)}</td>`; };
   const appts = allAppts().filter(({ a }) => inRange(a.made, from, to) || (a.resolved && inRange(a.resolved, from, to))).sort((p, q) => (p.a.date + (p.a.time || '')).localeCompare(q.a.date + (q.a.time || '')));
   const wins = S.bells.flatMap(b => b.visits.filter(v => v.level === 4 && inRange(v.ts, from, to)).map(v => ({ b, v }))).sort((p, q) => p.v.ts - q.v.ts);
-  const month = from.endsWith('-01') && to === monthEnd(from);
+  const title = from.endsWith('-01') && to === monthEnd(from) ? monthName(from) : 'KW ' + isoWeek(from) + ' ' + addDays(from, 3).slice(0, 4);
+  document.title = 'Laufliste ' + title;
   $('#app').innerHTML = `
     <a class="back noprint" href="#/stat">‹ Statistik</a>
-    <h1>${month ? monthName(from) : 'KW ' + isoWeek(from)}</h1>
-    <p class="sub">${deDate(from)} bis ${deDate(to)}</p>
+    <div class="phead"><h1>${title}</h1><b>${deDate(from)} bis ${deDate(to)}</b></div>
+    ${kpiTiles(c)}
+    <button class="prim noprint" style="margin-bottom:14px" onclick="window.print()">Als PDF speichern / drucken</button>
     ${days.length ? `<div style="overflow-x:auto"><table class="print"><thead><tr><th>Tag</th>${STEP_NAMES.map(n => `<th>${n}</th>`).join('')}</tr></thead><tbody>
       ${days.map(k => line(wd(k) + ' ' + deDate(k), countLevels(Object.values(m[k])))).join('')}${line('<b>Gesamt</b>', c)}</tbody></table></div>` : '<p class="muted">In diesem Zeitraum gibt es keine Einträge.</p>'}
     ${appts.length ? `<h2>Termine</h2><p class="sub">${x.made} vereinbart${x.done ? ' · ' + x.res.map(([r, n]) => `${n} ${RESULTS[r]} (${pct(n, x.done)})`).join(' · ') : ''}</p>
       <div style="overflow-x:auto"><table class="print"><thead><tr><th>Termin</th><th>Name</th><th>Adresse</th><th>vereinbart</th><th>Ergebnis</th></tr></thead><tbody>
       ${appts.map(({ b, a }) => `<tr><td>${apptWhen(a)}</td>${who(b)}<td>${deShort(ymd(a.made))}</td><td>${a.resolved ? RESULTS[a.result] + ' (' + deShort(ymd(a.resolved)) + ')' : 'noch offen'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${wins.length ? `<h2>Abschlüsse</h2><div style="overflow-x:auto"><table class="print"><thead><tr><th>Tag</th><th>Name</th><th>Adresse</th><th>Produkte</th></tr></thead><tbody>
-      ${wins.map(({ b, v }) => `<tr><td>${deShort(ymd(v.ts))}</td>${who(b)}<td>${esc(b.products.join(' + '))}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <button class="prim noprint" style="margin-top:16px" onclick="window.print()">Als PDF speichern / drucken</button>`;
+      ${wins.map(({ b, v }) => `<tr><td>${deShort(ymd(v.ts))}</td>${who(b)}<td>${esc(b.products.join(' + '))}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
 }
 // Was an Tag k an dieser Klingel war, und was später daraus wurde
 function dayRemarks(b, k, lv) {
   const rem = [];
-  if (b.hot) rem.push('HOTSALE' + (b.hotNote ? ': ' + b.hotNote : ''));
-  if (KTYP[b.ktyp]) rem.push(KTYP[b.ktyp]);
+  if (b.hot && b.hotNote) rem.push(b.hotNote);
   if (lv >= 0) rem.push(LEVELS[lv]);
   if (b.products.length && lv === 4) rem.push(b.products.join(' + '));
   let told = false; // Ergebnis steht schon beim Termin
@@ -1027,33 +1028,61 @@ function rate(part, whole, word) {
 }
 
 // ---------- Tagesliste zum Drucken / PDF ----------
+// Kennzahlen als Kacheln, stehen in jedem PDF ganz oben
+function kpiTiles(c) {
+  return `<div class="tiles">${c.map((n, i) => `<div class="t${i}"><b>${n}</b><span>${['Türen (WE)', 'angetroffen', 'reinge&shy;kommen', 'Beratungen', 'Abschlüsse'][i]}</span><small>${i ? pct(n, c[0]) : '&nbsp;'}</small></div>`).join('')}</div>`;
+}
+// Stand einer Klingel an Tag k: Text und Farbe
+function dayState(b, k, lv) {
+  if (lv === 4) return ['Abschluss', 'p-ok'];
+  const a = [...(b.history || []), ...(b.followUp ? [b.followUp] : [])].filter(x => (x.resolved && ymd(x.resolved) === k) || ymd(x.made) === k).pop();
+  if (a) {
+    const res = a.resolved && ymd(a.resolved);
+    return [apptName(a) + ' ' + apptWhen(a) + (res ? ' → ' + RESULTS[a.result] + (res !== k ? ' (' + deShort(res) + ')' : '') : ''), res ? RES_CLS[a.result] : 'p-bl'];
+  }
+  if (b.outcome && !(b.outcomeTs && ymd(b.outcomeTs) > k)) return [OUTCOMES[b.outcome], b.outcome === 'nie' ? 'p-dk' : 'p-ac'];
+  return lv >= 0 ? [LEVELS[lv], lv ? '' : 'p-wa'] : ['', ''];
+}
 function viewPrint(k) {
   const m = dayLevels()[k] || {};
   // Auch Klingeln, an denen an dem Tag nur ein Termin abgehakt wurde
   const ids = [...new Set([...Object.keys(m), ...S.bells.filter(b => (b.history || []).some(a => ymd(a.resolved) === k)).map(b => b.id)])];
-  const byStreet = {};
-  ids.forEach(id => { const b = bell(id); if (!b) return; (byStreet[b.streetId] = byStreet[b.streetId] || []).push(b); });
   const c = countLevels(Object.values(m));
-  const blocks = Object.entries(byStreet).map(([sid, bs]) => {
-    const s = street(sid);
-    bs.sort((a, b) => natSort(a.nr, b.nr));
-    return `<p style="margin:14px 0 6px"><b>Ort:</b> ${esc(s.ort)} &nbsp; <b>Straße:</b> ${esc(s.strasse)} &nbsp; <b>Datum:</b> ${deDate(k)}</p>
-    <div style="overflow-x:auto"><table class="print"><thead><tr><th>Nr.</th><th>Name</th><th>Vorm.</th><th>Nachm.</th><th>Abend</th><th>erledigt</th><th>Bemerkung</th></tr></thead><tbody>
-    ${bs.map(b => {
-      const vs = b.visits.filter(v => ymd(v.ts) === k);
-      const parts = {}; vs.forEach(v => { const i = daypart(v.ts); if (!parts[i]) parts[i] = hm(v.ts); });
-      const lv = Math.max(...vs.map(v => v.level));
-      const rem = dayRemarks(b, k, lv);
-      return `<tr><td>${esc(b.nr)}</td><td>${esc(b.name)}</td>${[0, 1, 2].map(i => `<td class="c">${parts[i] || ''}</td>`).join('')}<td class="c">${b.closed ? '✓' : ''}</td><td>${esc(rem.join(' · '))}</td></tr>`;
-    }).join('')}</tbody></table></div>`;
+  const rows = ids.map(bell).filter(b => b && street(b.streetId)).map(b => {
+    const ts = b.visits.filter(v => ymd(v.ts) === k), lv = Math.max(...ts.map(v => v.level));
+    const [st, cls] = dayState(b, k, lv);
+    // Was schon im Stand steht, nicht in der Bemerkung wiederholen
+    const rem = dayRemarks(b, k, lv).filter(x => x !== st && !(x === LEVELS[1] && st));
+    return { b, s: street(b.streetId), times: ts.map(v => v.ts), st, cls, rem };
+  });
+  const times = rows.flatMap(x => x.times).sort((a, b) => a - b);
+  const first = list => Math.min(...list.flatMap(x => x.times), Infinity);
+  const groups = Object.values(rows.reduce((g, x) => { (g[x.s.id] = g[x.s.id] || []).push(x); return g; }, {})).sort((a, b) => first(a) - first(b) || 0);
+  const orte = [...new Set(groups.map(g => ortOf(g[0].s)))];
+  const count = {};
+  rows.forEach(x => { const key = x.cls === 'p-bl' ? 'Termin / Wiedervorlage' : x.st; if (key) (count[key] = count[key] || { n: 0, cls: x.cls }).n++; });
+  const row = x => `<tr><td class="nr">${esc(x.b.nr)}</td><td><b>${esc(x.b.name)}</b>${x.b.hot || x.b.ktyp ? '<br>' + tags(x.b) : ''}</td><td class="c">${x.times.map(hm).join(', ')}</td>
+    <td><span class="pill ${x.cls}">${esc(x.st)}</span></td><td>${esc(x.rem.join(' · '))}</td></tr>`;
+  const table = (title, sub, list) => `<div class="tbl"><table class="print day"><colgroup><col style="width:9%"><col style="width:25%"><col style="width:10%"><col style="width:21%"><col></colgroup>
+    <thead><tr class="cap"><th colspan="5">${esc(title)} <small>${esc(sub)}</small></th></tr><tr><th>Nr.</th><th>Name</th><th class="c">Uhrzeit</th><th>Stand</th><th>Bemerkung</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`;
+  const blocks = groups.map(g => {
+    g.sort((x, y) => natSort(x.b.nr, y.b.nr));
+    const met = g.filter(x => m[x.b.id] >= 1).length;
+    return table(g[0].s.strasse, `${ortOf(g[0].s)} · ${g.length} ${g.length === 1 ? 'Klingel' : 'Klingeln'} · ${met} angetroffen`, g);
   }).join('');
+  // Das Wichtigste vorweg: HOTSALE, Termine und Abschlüsse des Tages
+  const top = rows.filter(x => x.b.hot || ['p-bl', 'p-ok'].includes(x.cls));
+  document.title = `Laufliste ${deDate(k)}${orte.length ? ' ' + orte.join(', ') : ''}`; // wird der Dateiname vom PDF
   $('#app').innerHTML = `
     <a class="back noprint" href="#/stat">‹ Statistik</a>
-    <h1>Tages-Laufliste</h1>
-    ${blocks || '<p class="muted">An diesem Tag gibt es keine Einträge.</p>'}
-    <div class="printfoot"><span><b>WE:</b> ${c[0]}</span><span><b>angetroffen:</b> ${c[1]} (${pct(c[1], c[0])})</span><span><b>reingekommen:</b> ${c[2]} (${pct(c[2], c[0])})</span><span><b>Beratungen:</b> ${c[3]} (${pct(c[3], c[0])})</span><span><b>Abschlüsse:</b> ${c[4]} (${pct(c[4], c[0])})</span></div>
-    <button class="prim noprint" style="margin-top:16px" onclick="window.print()">Als PDF speichern / drucken</button>
-    <p class="muted noprint">Im Druckfenster „Als PDF sichern“ bzw. „Teilen“ wählen.</p>`;
+    <div class="phead"><h1>Tages-Laufliste</h1><b>${wd(k)}, ${deDate(k)}</b></div>
+    <p class="sub">${esc(orte.join(', '))}${groups.length ? ` · ${groups.length} ${groups.length === 1 ? 'Straße' : 'Straßen'}` : ''}${times.length ? ` · ${hm(times[0])} bis ${hm(times[times.length - 1])} Uhr` : ''}</p>
+    ${kpiTiles(c)}
+    <p class="counts">${Object.entries(count).sort((a, b) => b[1].n - a[1].n).map(([l, x]) => `<span class="pill ${x.cls}">${x.n} × ${esc(l)}</span>`).join(' ')}</p>
+    <button class="prim noprint" onclick="window.print()">Als PDF speichern / drucken</button>
+    <p class="muted noprint">Im Druckfenster „Als PDF sichern“ bzw. „Teilen“ wählen.</p>
+    ${top.length ? `<h2>Wichtig</h2><ul class="top">${top.map(x => `<li><b>${esc(x.b.name)}</b>, ${esc(x.s.strasse)} ${esc(x.b.nr)} ${tags(x.b)}<span class="pill ${x.cls}">${esc(x.st)}</span>${x.rem.length ? ' ' + esc(x.rem.join(' · ')) : ''}</li>`).join('')}</ul>` : ''}
+    ${blocks || '<p class="muted">An diesem Tag gibt es keine Einträge.</p>'}`;
 }
 
 // ---------- Einstellungen ----------
