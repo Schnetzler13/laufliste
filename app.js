@@ -96,13 +96,17 @@ function bellStatus(b) {
   if (lv >= 1) return [LEVELS[lv], ''];
   return ['offen', ''];
 }
+// Auch „NK“, „BK“ oder „HOTSALE“ im Namen zählt, solange nichts angetippt wurde. Am Eintrag selbst ändert das nichts.
+const isHot = b => b.hot ?? /\bhot ?sale\b/i.test(b.name);
+const ktypOf = b => b.ktyp ?? (/\b(NK|Neukunde)\b/i.test(b.name) ? 'neu' : /\b(BK|Bestandskunde)\b/i.test(b.name) ? 'bestand' : '');
 // Farbige Marken: HOTSALE, Neukunde, Bestandskunde
 function tags(b) {
-  return (b.hot ? '<span class="tag t-hot">🔥 HOTSALE</span>' : '') + (KTYP[b.ktyp] ? `<span class="tag t-${b.ktyp}">${KTYP[b.ktyp]}</span>` : '');
+  return (isHot(b) ? '<span class="tag t-hot">🔥 HOTSALE</span>' : '') + (KTYP[ktypOf(b)] ? `<span class="tag t-${ktypOf(b)}">${KTYP[ktypOf(b)]}</span>` : '');
 }
-const hotCls = b => b.hot ? ' hot' : '';
+// Zeile farbig hinterlegen; HOTSALE geht vor
+const hotCls = b => isHot(b) ? ' hot' : ktypOf(b) ? ' r-' + ktypOf(b) : '';
 // Kurztext für Listen: erst die HOTSALE-Beschreibung, dann die Bemerkung
-const info = b => [b.hot && b.hotNote, b.note].filter(Boolean).map(x => ' · ' + esc(x)).join('');
+const info = b => [isHot(b) && b.hotNote, b.note].filter(Boolean).map(x => ' · ' + esc(x)).join('');
 
 // ---------- Termine abhaken: der Termin bleibt mit Ergebnis im Verlauf stehen ----------
 function resolveAppt(b, result) {
@@ -263,7 +267,7 @@ function viewStart() {
   if (!(ui.openOrt in byOrt) && ui.openOrt !== '') ui.openOrt = orte[0];
   const area = currentOrt();
   const nm = nochmal().filter(b => ortOf(street(b.streetId)) === area).length;
-  const hot = S.bells.filter(b => b.hot && ['offen', 'nichtda'].includes(bellKind(b))).length;
+  const hot = S.bells.filter(b => isHot(b) && ['offen', 'nichtda'].includes(bellKind(b))).length;
   const c = countDay(t);
   $('#app').innerHTML = `
     <h1>Laufliste</h1>
@@ -572,7 +576,7 @@ function viewDoor(id) {
       <button data-act="an">Angetroffen</button><button data-act="termin" class="b-ter">Termin</button>
     </div>
     <button class="full" id="dMore" style="margin-top:8px">Rein · Beratung · Abschluss ›</button>
-    <button class="full hotbtn${cur && cur.hot ? ' on' : ''}" id="dHot" style="margin-top:8px">🔥 HOTSALE${cur && cur.hot ? ' ansehen' : ' markieren'} ›</button>`;
+    <button class="full hotbtn${cur && isHot(cur) ? ' on' : ''}" id="dHot" style="margin-top:8px">🔥 HOTSALE${cur && isHot(cur) ? ' ansehen' : ' markieren'} ›</button>`;
   const move = n => { d.nr = n; d.sel = null; viewDoor(id); };
   $('#dPrev').onclick = () => i && move(hs[i - 1]);
   $('#dNext').onclick = () => i < hs.length - 1 && move(hs[i + 1]);
@@ -635,9 +639,9 @@ function viewBell(id) {
     <div class="add" style="margin-top:4px"><input id="name" value="${esc(b.name)}" style="font-size:20px;font-weight:600"><button class="mic" id="nameMic" aria-label="Sprechen">🎤</button></div>
     <p class="sub" style="margin-top:6px">Nr. ${esc(b.nr)} · ${esc(s.strasse)}${v ? ' · heute ' + hm(v.ts) + ' Uhr' : ''}</p>
     <div class="grid2 marks">
-      <button id="hot" class="hotbtn${b.hot ? ' on' : ''}">🔥 HOTSALE</button>
-      ${Object.entries(KTYP).map(([k, l]) => `<button data-kt="${k}" class="k-${k}${b.ktyp === k ? ' on' : ''}">${l}</button>`).join('')}</div>
-    ${b.hot ? `<div class="hotbox"><label for="hotNote">Was geht hier?</label>
+      <button id="hot" class="hotbtn${isHot(b) ? ' on' : ''}">🔥 HOTSALE</button>
+      ${Object.entries(KTYP).map(([k, l]) => `<button data-kt="${k}" class="k-${k}${ktypOf(b) === k ? ' on' : ''}">${l}</button>`).join('')}</div>
+    ${isHot(b) ? `<div class="hotbox"><label for="hotNote">Was geht hier?</label>
       <div class="add" style="margin-top:0"><textarea id="hotNote" placeholder="Vertrag läuft im März aus, will Glasfaser">${esc(b.hotNote || '')}</textarea><button class="mic" id="hotMic" aria-label="Sprechen">🎤</button></div></div>` : ''}
     ${b.followUp && f.date <= today() ? `<div class="card due" style="margin-top:12px"><b>Wie ist der Eintrag „${apptName(f)} ${apptWhen(f)}“ ausgegangen?</b>
       ${resultChoices(f).map(([k, l, c]) => `<button class="full ${c}" data-res="${k}" style="margin-top:8px">${l}</button>`).join('')}</div>` : ''}
@@ -662,8 +666,8 @@ function viewBell(id) {
   const upd = (fn, rerender = true) => { fn(); save(); if (rerender) { ui.keepScroll = scrollY; viewBell(id); } };
   $('#name').onchange = e => upd(() => b.name = e.target.value.trim() || b.name, false);
   $('#note').oninput = e => upd(() => b.note = e.target.value, false);
-  $('#hot').onclick = () => upd(() => b.hot = !b.hot);
-  document.querySelectorAll('[data-kt]').forEach(x => x.onclick = () => upd(() => b.ktyp = b.ktyp === x.dataset.kt ? null : x.dataset.kt));
+  $('#hot').onclick = () => upd(() => b.hot = !isHot(b));
+  document.querySelectorAll('[data-kt]').forEach(x => x.onclick = () => upd(() => b.ktyp = ktypOf(b) === x.dataset.kt ? '' : x.dataset.kt));
   if ($('#hotNote')) { $('#hotNote').oninput = e => upd(() => b.hotNote = e.target.value, false); setupMic($('#hotMic'), $('#hotNote')); }
   document.querySelectorAll('[data-res]').forEach(x => x.onclick = () => upd(() => finishAppt(b, x.dataset.res)));
   const askDone = async () => { const x = await askResult(b); if (x) upd(() => finishAppt(b, x)); };
@@ -797,7 +801,7 @@ function fillList() {
   const groups = {}; const order = [];
   const add = (k, html) => { if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(html); };
   if (ui.listMode === 'hot') {
-    const list = areaFilter(S.bells.filter(b => b.hot && street(b.streetId) && hit(b)), true).sort(byAddress);
+    const list = areaFilter(S.bells.filter(b => isHot(b) && street(b.streetId) && hit(b)), true).sort(byAddress);
     HOT_GROUPS.forEach(([name, kinds]) => list.filter(b => kinds.includes(bellKind(b))).forEach(b => add(name, hitRow(b))));
   } else if (ui.listMode === 'nochmal') {
     // Alle Klingeln, an denen bisher nie jemand aufgemacht hat, nach Ort und Straße
@@ -850,7 +854,7 @@ function fillSearch() {
   const q = ui.sq.trim(), match = matcher(q), MAX = 100;
   if (!q) { $('#res').innerHTML = '<p class="muted">Zum Beispiel „Müller“ oder „Kaiserstr 12“. Bemerkungen werden mit durchsucht.</p>'; return; }
   const streets = S.streets.filter(s => match(s)).sort((a, b) => natSort(a.strasse, b.strasse));
-  const bells = S.bells.filter(b => match(street(b.streetId), b)).sort((a, b) => !!b.hot - !!a.hot || byAddress(a, b));
+  const bells = S.bells.filter(b => match(street(b.streetId), b)).sort((a, b) => !!isHot(b) - !!isHot(a) || byAddress(a, b));
   $('#res').innerHTML = (bells.length ? `<h2>Kunden (${bells.length})</h2><div class="card">${bells.slice(0, MAX).map(hitRow).join('')}</div>${bells.length > MAX ? `<p class="muted">Die ersten ${MAX}. Tipp mehr ein, um einzugrenzen.</p>` : ''}` : '')
     + (streets.length ? `<h2>Straßen</h2><div class="card">${streets.slice(0, MAX).map(s => `<div class="row" data-go="#/s/${s.id}"><div class="l"><div class="t">${esc(s.strasse)}</div><div class="s">${esc(s.plz)} ${esc(s.ort)}</div></div><span class="pill">›</span></div>`).join('')}</div>` : '')
     || '<p class="muted">Nichts gefunden.</p>';
@@ -1000,7 +1004,7 @@ function viewReport(from, to) {
 // Was an Tag k an dieser Klingel war, und was später daraus wurde
 function dayRemarks(b, k, lv) {
   const rem = [];
-  if (b.hot && b.hotNote) rem.push(b.hotNote);
+  if (isHot(b) && b.hotNote) rem.push(b.hotNote);
   if (lv >= 0) rem.push(LEVELS[lv]);
   if (b.products.length && lv === 4) rem.push(b.products.join(' + '));
   let told = false; // Ergebnis steht schon beim Termin
@@ -1061,7 +1065,7 @@ function viewPrint(k) {
   const orte = [...new Set(groups.map(g => ortOf(g[0].s)))];
   const count = {};
   rows.forEach(x => { const key = x.cls === 'p-bl' ? 'Termin / Wiedervorlage' : x.st; if (key) (count[key] = count[key] || { n: 0, cls: x.cls }).n++; });
-  const row = x => `<tr><td class="nr">${esc(x.b.nr)}</td><td><b>${esc(x.b.name)}</b>${x.b.hot || x.b.ktyp ? '<br>' + tags(x.b) : ''}</td><td class="c">${x.times.map(hm).join(', ')}</td>
+  const row = x => `<tr class="${hotCls(x.b).trim()}"><td class="nr">${esc(x.b.nr)}</td><td><b>${esc(x.b.name)}</b>${isHot(x.b) || ktypOf(x.b) ? ' ' + tags(x.b) : ''}</td><td class="c">${x.times.map(hm).join(', ')}</td>
     <td><span class="pill ${x.cls}">${esc(x.st)}</span></td><td>${esc(x.rem.join(' · '))}</td></tr>`;
   const table = (title, sub, list) => `<div class="tbl"><table class="print day"><colgroup><col style="width:9%"><col style="width:25%"><col style="width:10%"><col style="width:21%"><col></colgroup>
     <thead><tr class="cap"><th colspan="5">${esc(title)} <small>${esc(sub)}</small></th></tr><tr><th>Nr.</th><th>Name</th><th class="c">Uhrzeit</th><th>Stand</th><th>Bemerkung</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`;
@@ -1071,7 +1075,7 @@ function viewPrint(k) {
     return table(g[0].s.strasse, `${ortOf(g[0].s)} · ${g.length} ${g.length === 1 ? 'Klingel' : 'Klingeln'} · ${met} angetroffen`, g);
   }).join('');
   // Das Wichtigste vorweg: HOTSALE, Termine und Abschlüsse des Tages
-  const top = rows.filter(x => x.b.hot || ['p-bl', 'p-ok'].includes(x.cls));
+  const top = rows.filter(x => isHot(x.b) || ['p-bl', 'p-ok'].includes(x.cls));
   document.title = `Laufliste ${deDate(k)}${orte.length ? ' ' + orte.join(', ') : ''}`; // wird der Dateiname vom PDF
   $('#app').innerHTML = `
     <a class="back noprint" href="#/stat">‹ Statistik</a>

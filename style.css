@@ -117,6 +117,11 @@ table.print td.c{text-align:center}
 .funnel text{fill:var(--tx)}
 rect.f0{fill:var(--f0)}rect.f1{fill:var(--f1)}rect.f2{fill:var(--f2)}rect.f3{fill:var(--f3)}rect.f4{fill:var(--ac)}
 .funnel text.f3{fill:var(--f3t)}.funnel text.f4{fill:#fff}
+.row.r-neu,.row.r-bestand{padding-left:12px;padding-right:6px;border-radius:6px}
+.row.r-neu{background:var(--neubg);box-shadow:inset 4px 0 0 var(--neu)}
+.row.r-bestand{background:var(--bestbg);box-shadow:inset 4px 0 0 var(--best)}
+.row.r-neu .t-neu,.row.r-bestand .t-bestand,tr.r-neu .t-neu,tr.r-bestand .t-bestand{color:var(--card)}
+.row.r-neu .t-neu,tr.r-neu .t-neu{background:var(--neu)}.row.r-bestand .t-bestand,tr.r-bestand .t-bestand{background:var(--best)}
 /* Listen für PDF und Druck */
 .phead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px}
 .tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:8px 0 10px}
@@ -136,6 +141,8 @@ table.print th{color:var(--tx2);text-align:left;font-size:11px;padding:5px 6px;b
 table.print .cap th{color:var(--tx);font-size:16px;padding:8px 6px 4px;border-bottom:0}
 table.print .cap small{font-size:12px;font-weight:400;color:var(--tx2);margin-left:6px}
 table.print td{border-bottom:1px solid var(--bd);padding:5px 6px;vertical-align:top;overflow-wrap:break-word}
+tr.hot td{background:var(--hotbg)}tr.r-neu td{background:var(--neubg)}tr.r-bestand td{background:var(--bestbg)}
+tr.hot td:first-child{box-shadow:inset 4px 0 0 var(--hot)}tr.r-neu td:first-child{box-shadow:inset 4px 0 0 var(--neu)}tr.r-bestand td:first-child{box-shadow:inset 4px 0 0 var(--best)}
 table.print .c{text-align:center}
 table.print .nr{font-weight:700}
 table.print .pill{display:inline-block;white-space:normal;border-radius:6px;padding:2px 7px}
