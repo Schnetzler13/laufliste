@@ -242,12 +242,17 @@ function render() {
   else if (p === 'hot') { tab = 'liste'; ui.listMode = 'hot'; viewList(); }
   else if (p === 'suche') { tab = 'suche'; viewSearch(); }
   else if (p === 'bericht' && a && b) { tab = 'stat'; viewReport(a, b); }
+  else if (p === 'gebiet') { tab = 'stat'; viewArea(); }
   else if (p === 'stat') { tab = 'stat'; viewStats(); }
   else if (p === 'druck') { tab = 'stat'; viewPrint(a || today()); }
   else if (p === 'einst') { tab = 'einst'; viewSettings(); }
   else viewStart();
   document.querySelectorAll('#nav a').forEach(x => x.classList.toggle('on', x.dataset.tab === tab));
-  window.scrollTo(0, ui.keepScroll || 0); ui.keepScroll = 0;
+  window.scrollTo(0, ui.keepScroll || 0);
+  // Zurück aus der Klingel: wieder beim selben Haus landen
+  if (p === 's' && ui.jump && ui.jump.sid === a) { if (!ui.keepScroll) jumpToHouse(ui.jump.nr); ui.jump = null; }
+  else if (p !== 'k') ui.jump = null;
+  ui.keepScroll = 0;
 }
 
 // ---------- Start ----------
@@ -416,12 +421,12 @@ function viewStreet(id) {
   });
   const sum = streetSummary(s);
   $('#app').innerHTML = `
-    <a class="back" href="#/">‹ Start</a>
+    <div class="sbar"><a class="back" href="#/" aria-label="Zurück zum Start">‹ Start</a><input id="newNr" placeholder="Nr. z. B. 61, 1-40" autocomplete="off"><button id="addNr" class="enter">Los</button></div>
     <h1>${esc(s.strasse)}</h1>
     <p class="sub">${esc(s.plz)} ${esc(s.ort)} · ${sum.text}</p>
-    <div class="add" style="margin-top:0"><input id="newNr" placeholder="Neue Nr.: 12a, 1-40 oder 5a-l" autocomplete="off"><button id="addNr" class="enter">+ Nr.</button></div>
     ${s.houses.length ? `<button class="prim" id="door" style="margin-top:10px">🚪 Tür-Modus${ui.side === 'nichtda' ? ': nur Nicht da' : ui.side === 'offen' ? ': nur offene' : ''}</button>` : ''}
     <div class="seg">${[['alle', 'Alle'], ['offen', 'Noch offen'], ['nichtda', 'Nicht da' + (sum.c.nichtda ? ' (' + sum.c.nichtda + ')' : '')]].map(([k, l]) => `<button data-side="${k}" class="${ui.side === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${list.length > 1 ? `<div style="text-align:right"><button id="foldAll" class="small">${list.some(n => ui.open[id + '|' + n]) ? 'Alle zuklappen' : 'Alle aufklappen'}</button></div>` : ''}
     ${list.map(n => houseCard(s, n, only)).join('') || `<p class="muted">${s.houses.length ? 'Hier ist gerade nichts.' : 'Keine Hausnummern aus der Karte. Trag oben eine ein oder gleich mehrere, z. B. 1-40.'}</p>`}
     <details class="card" style="margin-top:16px"><summary class="muted">Hausnummern entfernen</summary>
       <p class="muted" style="margin:8px 0 0">Eine Nummer oder mehrere, z. B. 1a-j. Nummern mit Klingeln bleiben stehen.</p>
@@ -433,6 +438,10 @@ function viewStreet(id) {
       <button id="delStreet" style="color:var(--ac)">Straße löschen</button>
     </div>`;
   document.querySelectorAll('[data-side]').forEach(b => b.onclick = () => { ui.side = b.dataset.side; viewStreet(id); });
+  if ($('#foldAll')) $('#foldAll').onclick = () => {
+    const close = list.some(n => ui.open[id + '|' + n]);
+    list.forEach(n => ui.open[id + '|' + n] = !close); viewStreet(id);
+  };
   $('#newNr').onkeydown = e => { if (e.key === 'Enter') $('#addNr').click(); };
   const removeNrs = async nrs => {
     const hits = nrs.filter(n => s.houses.includes(n));
@@ -500,10 +509,14 @@ function viewStreet(id) {
   if ($('#door')) $('#door').onclick = () => go('#/t/' + id);
   $('#addNr').onclick = () => {
     const nrs = parseNumbers($('#newNr').value.trim()); if (!nrs[0]) return;
-    nrs.forEach(nr => { if (!s.houses.includes(nr)) s.houses.push(nr); });
-    s.houses.sort(natSort);
-    if (nrs.length === 1) ui.open[id + '|' + nrs[0]] = true; else toast(nrs.length + ' Nummern dazu');
-    save(); viewStreet(id);
+    // Vorhandene Nummer (auch 12A statt 12a): nur hinspringen
+    const known = nrs.length === 1 && s.houses.find(n => n.toLowerCase() === nrs[0].toLowerCase());
+    if (known) nrs[0] = known;
+    const fresh = nrs.filter(nr => !s.houses.includes(nr));
+    s.houses.push(...fresh); s.houses.sort(natSort);
+    if (nrs.length === 1) ui.open[id + '|' + nrs[0]] = true;
+    toast(fresh.length > 1 ? fresh.length + ' Nummern dazu' : fresh.length ? 'Nr. ' + fresh[0] + ' dazu' : 'Schon da');
+    save(); ui.side = 'alle'; viewStreet(id); jumpToHouse(nrs[0], nrs.length === 1);
   };
   $('#reload').onclick = async () => {
     $('#reload').textContent = 'Lädt …';
@@ -523,15 +536,27 @@ function viewStreet(id) {
   };
   bindGo();
 }
-// Haus mit allen Klingeln und ihrem Stand direkt sichtbar; "+ Klingel" klappt das Eingabefeld auf.
+// Haus als eine schmale Zeile mit Namen und Stand; antippen klappt Klingeln und Eingabefeld auf.
 function houseCard(s, nr, only) {
   const all = bellsOf(s.id, nr);
   const bs = only ? all.filter(only) : all;
   const open = ui.open[s.id + '|' + nr];
-  return `<div class="house swipe"><div class="sw-bg"><button data-trash="${esc(nr)}" aria-label="Nr. ${esc(nr)} löschen">🗑</button><button data-trash="${esc(nr)}" aria-label="Nr. ${esc(nr)} löschen">🗑</button></div><div class="sw-fg"><div class="hd" data-nr="${esc(nr)}"><b>Nr. ${esc(nr)}</b>
-    ${all.length ? '' : '<span class="muted" style="flex:1">noch keine Klingel</span>'}<span class="pill">${open ? '× schließen' : '+ Klingel'}</span></div>
-    ${bs.length ? `<div class="bells">${bs.map(bellRow).join('')}</div>` : ''}
+  const sum = {};
+  bs.forEach(b => { const [l, c] = bellStatus(b); (sum[l] = sum[l] || { n: 0, c }).n++; });
+  const mark = bs.find(isHot) || bs.find(ktypOf);
+  return `<div class="house swipe${open ? ' open' : ''}" data-house="${esc(nr)}"><div class="sw-bg"><button data-trash="${esc(nr)}" aria-label="Nr. ${esc(nr)} löschen">🗑</button><button data-trash="${esc(nr)}" aria-label="Nr. ${esc(nr)} löschen">🗑</button></div><div class="sw-fg"><div class="hd${!open && mark ? ' row' + hotCls(mark) : ''}" data-nr="${esc(nr)}"><b>${esc(nr)}</b>
+    <span class="names">${open ? '' : bs.length ? bs.map(b => esc(b.name)).join(', ') : 'noch keine Klingel'}</span>
+    ${open ? '' : Object.entries(sum).slice(0, 2).map(([l, x]) => `<span class="pill ${x.c}">${x.n > 1 ? x.n + '× ' : ''}${l}</span>`).join('') + (Object.keys(sum).length > 2 ? '<span class="pill">…</span>' : '')}<span class="arr">${open ? '▾' : '▸'}</span></div>
+    ${open && bs.length ? `<div class="bells">${bs.map(bellRow).join('')}</div>` : ''}
     ${open ? `<div class="bd"><div class="add"><input placeholder="Name vom Klingelschild" autocomplete="off"><button class="mic" data-mic aria-label="Sprechen">🎤</button><button class="enter" data-addbell="${esc(nr)}" aria-label="Klingel eintragen">✓</button></div>${all.length ? '' : `<button class="full" data-rmnr="${esc(nr)}" style="margin-top:8px;color:var(--ac)">Nr. ${esc(nr)} entfernen</button>`}</div>` : ''}</div></div>`;
+}
+// Zu einer Hausnummer springen
+function jumpToHouse(nr, focus) {
+  const el = [...document.querySelectorAll('[data-house]')].find(x => x.dataset.house === nr);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center' });
+  el.classList.add('flash');
+  if (focus) el.querySelector('.add input')?.focus({ preventScroll: true });
 }
 function bellRow(b) {
   const [t, c] = bellStatus(b); const lv = lastVisit(b);
@@ -632,6 +657,7 @@ function viewBell(id) {
   const b = bell(id), s = street(b.streetId);
   const v = todayVisit(b);
   const f = b.followUp || {};
+  ui.jump = { sid: s.id, nr: b.nr };
   const back = ui.backTo || '#/s/' + s.id;
   const backName = !ui.backTo ? esc(s.strasse) : { t: 'Tür-Modus', liste: 'Liste', nochmal: 'Nicht da', hot: 'HOTSALE', suche: 'Suche' }[back.split('/')[1]] || 'Start';
   $('#app').innerHTML = `
@@ -929,6 +955,7 @@ function viewStats() {
       ${rate(c[1], c[0], 'Tür geht auf')}${rate(c[2], c[1], 'Reingekommen')}${rate(c[3], c[2], 'Beratung daraus')}${rate(c[4], c[3], 'Abschluss aus Beratung')}</div>` : '<p class="muted">Noch keine Türen in diesem Zeitraum. Los geht\'s!</p>'}
     ${apptStats(from, to)}
     ${best && best.c[4] ? `<h2>Dein Rekord</h2><div class="card"><div class="row" data-go="#/druck/${best.k}"><span>${wd(best.k)} ${deDate(best.k)}</span><span class="pill p-ok">${best.c[4]} Abschl. · ${best.c[3]} Ber.</span></div></div>` : ''}
+    <h2>Gebiet</h2><button class="full enter" data-go="#/gebiet">Gebiets-PDF für den Teamleiter</button>
     <h2>Tage und PDFs</h2>${dayArchive(m, days)}`;
   document.querySelectorAll('[data-month]').forEach(h => h.onclick = () => {
     const k = h.dataset.month; ui.months[k] = !(ui.months[k] ?? k === t.slice(0, 7)); const y = scrollY; viewStats(); window.scrollTo(0, y);
@@ -1047,6 +1074,15 @@ function dayState(b, k, lv) {
   if (b.outcome && !(b.outcomeTs && ymd(b.outcomeTs) > k)) return [OUTCOMES[b.outcome], b.outcome === 'nie' ? 'p-dk' : 'p-ac'];
   return lv >= 0 ? [LEVELS[lv], lv ? '' : 'p-wa'] : ['', ''];
 }
+// Kundentabelle einer Straße; when(x) füllt die Zeit-Spalte
+function streetTable(title, sub, list, head, when) {
+  const row = x => `<tr class="${hotCls(x.b).trim()}"><td class="nr">${esc(x.b.nr)}</td><td><b>${esc(x.b.name)}</b> ${tags(x.b)}</td><td class="c">${when(x)}</td>
+    <td><span class="pill ${x.cls}">${esc(x.st)}</span></td><td>${esc(x.rem.join(' · '))}</td></tr>`;
+  return `<div class="tbl"><table class="print day"><colgroup><col style="width:9%"><col style="width:25%"><col style="width:${head === 'Uhrzeit' ? 10 : 13}%"><col style="width:21%"><col></colgroup>
+    <thead><tr class="cap"><th colspan="5">${esc(title)} <small>${esc(sub)}</small></th></tr><tr><th>Nr.</th><th>Name</th><th class="c">${head}</th><th>Stand</th><th>Bemerkung</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`;
+}
+const topList = top => top.length ? `<h2>Wichtig</h2><ul class="top">${top.map(x => `<li><b>${esc(x.b.name)}</b>, ${esc(x.s.strasse)} ${esc(x.b.nr)} ${tags(x.b)}<span class="pill ${x.cls}">${esc(x.st)}</span>${x.rem.length ? ' ' + esc(x.rem.join(' · ')) : ''}</li>`).join('')}</ul>` : '';
+const countPills = count => `<p class="counts">${Object.entries(count).sort((a, b) => b[1].n - a[1].n).map(([l, x]) => `<span class="pill ${x.cls}">${x.n} × ${esc(l)}</span>`).join(' ')}</p>`;
 function viewPrint(k) {
   const m = dayLevels()[k] || {};
   // Auch Klingeln, an denen an dem Tag nur ein Termin abgehakt wurde
@@ -1065,14 +1101,10 @@ function viewPrint(k) {
   const orte = [...new Set(groups.map(g => ortOf(g[0].s)))];
   const count = {};
   rows.forEach(x => { const key = x.cls === 'p-bl' ? 'Termin / Wiedervorlage' : x.st; if (key) (count[key] = count[key] || { n: 0, cls: x.cls }).n++; });
-  const row = x => `<tr class="${hotCls(x.b).trim()}"><td class="nr">${esc(x.b.nr)}</td><td><b>${esc(x.b.name)}</b>${isHot(x.b) || ktypOf(x.b) ? ' ' + tags(x.b) : ''}</td><td class="c">${x.times.map(hm).join(', ')}</td>
-    <td><span class="pill ${x.cls}">${esc(x.st)}</span></td><td>${esc(x.rem.join(' · '))}</td></tr>`;
-  const table = (title, sub, list) => `<div class="tbl"><table class="print day"><colgroup><col style="width:9%"><col style="width:25%"><col style="width:10%"><col style="width:21%"><col></colgroup>
-    <thead><tr class="cap"><th colspan="5">${esc(title)} <small>${esc(sub)}</small></th></tr><tr><th>Nr.</th><th>Name</th><th class="c">Uhrzeit</th><th>Stand</th><th>Bemerkung</th></tr></thead><tbody>${list.map(row).join('')}</tbody></table></div>`;
   const blocks = groups.map(g => {
     g.sort((x, y) => natSort(x.b.nr, y.b.nr));
     const met = g.filter(x => m[x.b.id] >= 1).length;
-    return table(g[0].s.strasse, `${ortOf(g[0].s)} · ${g.length} ${g.length === 1 ? 'Klingel' : 'Klingeln'} · ${met} angetroffen`, g);
+    return streetTable(g[0].s.strasse, `${ortOf(g[0].s)} · ${g.length} ${g.length === 1 ? 'Klingel' : 'Klingeln'} · ${met} angetroffen`, g, 'Uhrzeit', x => x.times.map(hm).join(', '));
   }).join('');
   // Das Wichtigste vorweg: HOTSALE, Termine und Abschlüsse des Tages
   const top = rows.filter(x => isHot(x.b) || ['p-bl', 'p-ok'].includes(x.cls));
@@ -1082,11 +1114,105 @@ function viewPrint(k) {
     <div class="phead"><h1>Tages-Laufliste</h1><b>${wd(k)}, ${deDate(k)}</b></div>
     <p class="sub">${esc(orte.join(', '))}${groups.length ? ` · ${groups.length} ${groups.length === 1 ? 'Straße' : 'Straßen'}` : ''}${times.length ? ` · ${hm(times[0])} bis ${hm(times[times.length - 1])} Uhr` : ''}</p>
     ${kpiTiles(c)}
-    <p class="counts">${Object.entries(count).sort((a, b) => b[1].n - a[1].n).map(([l, x]) => `<span class="pill ${x.cls}">${x.n} × ${esc(l)}</span>`).join(' ')}</p>
+    ${countPills(count)}
     <button class="prim noprint" onclick="window.print()">Als PDF speichern / drucken</button>
     <p class="muted noprint">Im Druckfenster „Als PDF sichern“ bzw. „Teilen“ wählen.</p>
-    ${top.length ? `<h2>Wichtig</h2><ul class="top">${top.map(x => `<li><b>${esc(x.b.name)}</b>, ${esc(x.s.strasse)} ${esc(x.b.nr)} ${tags(x.b)}<span class="pill ${x.cls}">${esc(x.st)}</span>${x.rem.length ? ' ' + esc(x.rem.join(' · ')) : ''}</li>`).join('')}</ul>` : ''}
+    ${topList(top)}
     ${blocks || '<p class="muted">An diesem Tag gibt es keine Einträge.</p>'}`;
+}
+
+// ---------- Gebiets-Auswertung (für den Teamleiter): jede Klingel zählt einmal ----------
+// Dieselbe Person an anderen Tagen neu eingetragen (gleiche Adresse, gleicher Name) wird zusammengefasst.
+// Am selben Tag zweimal derselbe Name sind zwei Klingeln.
+function mergeUnits(bells) {
+  const units = [];
+  const byKey = {};
+  bells.forEach(b => {
+    const s = street(b.streetId), key = [ortOf(s), s.strasse, b.nr, b.name].map(x => norm(x).trim()).join('|');
+    const days = new Set(b.visits.map(v => ymd(v.ts)));
+    const hit = (byKey[key] = byKey[key] || []).find(u => !u.visits.some(v => days.has(ymd(v.ts))));
+    if (!hit) { const u = { ...b, visits: [...b.visits], history: [...(b.history || [])] }; byKey[key].push(u); units.push(u); return; }
+    const end = x => Math.max(0, ...x.visits.map(v => v.ts)), newer = end(b) >= end(hit) ? b : hit, older = newer === b ? hit : b;
+    Object.assign(hit, {
+      visits: [...hit.visits, ...b.visits].sort((x, y) => x.ts - y.ts), history: [...hit.history, ...(b.history || [])].sort((x, y) => x.resolved - y.resolved),
+      followUp: newer.followUp || older.followUp, outcome: newer.outcome || (newer.followUp ? null : older.outcome), outcomeTs: newer.outcome ? newer.outcomeTs : older.outcomeTs,
+      products: [...new Set([...hit.products, ...b.products])], note: [...new Set([hit.note, b.note].filter(Boolean))].join(' · '),
+      hot: isHot(hit) || isHot(b), hotNote: newer.hotNote || older.hotNote, ktyp: ktypOf(newer) || ktypOf(older)
+    });
+  });
+  return units;
+}
+// Letzter Stand bis zum Tag „to“
+function stateUntil(b, lv, to) {
+  if (lv === 4) return ['Abschluss', 'p-ok'];
+  const by = ts => !ts || ymd(ts) <= to;
+  const last = (b.history || []).filter(a => by(a.resolved)).pop();
+  if (b.followUp && by(b.followUp.made)) return [apptName(b.followUp) + ' ' + apptWhen(b.followUp), 'p-bl'];
+  if (b.outcome && by(b.outcomeTs)) return last && last.result === 'kein' && b.outcome === 'kein' ? [apptName(last) + ' → kein Abschluss', 'p-ac'] : [OUTCOMES[b.outcome], b.outcome === 'nie' ? 'p-dk' : 'p-ac'];
+  if (last && last.result === 'ausgefallen') return [apptName(last) + ' nicht stattgefunden', 'p-wa'];
+  return [LEVELS[Math.max(lv, 0)], lv > 0 ? '' : 'p-wa'];
+}
+function areaReport(streets, from, to) {
+  const ids = new Set(streets.map(s => s.id));
+  const units = mergeUnits(S.bells.filter(b => ids.has(b.streetId))).map(b => {
+    const vs = b.visits.filter(v => inRange(v.ts, from, to));
+    if (!vs.length) return null;
+    const lv = Math.max(...vs.map(v => v.level)), [st, cls] = stateUntil(b, lv, to);
+    const rem = [];
+    if (b.hot && b.hotNote) rem.push(b.hotNote);
+    if (lv > 1 && st !== LEVELS[lv]) rem.push(LEVELS[lv]);
+    if (lv === 4 && b.products.length) rem.push(b.products.join(' + '));
+    if (b.note) rem.push(b.note);
+    return { b, s: street(b.streetId), vs, lv, st, cls, rem };
+  }).filter(Boolean);
+  const appts = units.flatMap(x => [...(x.b.history || []), ...(x.b.followUp ? [x.b.followUp] : [])]).filter(a => a.type === 'termin' && !a.after && inRange(a.made, from, to)).length;
+  return { units, appts, c: countLevels(units.map(x => x.lv)), rings: units.reduce((n, x) => n + x.vs.length, 0) };
+}
+function viewArea() {
+  const orte = [...new Set(S.streets.map(ortOf))].sort(natSort);
+  if (!orte.length) { $('#app').innerHTML = '<a class="back" href="#/stat">‹ Statistik</a><h1>Gebiets-PDF</h1><p class="muted">Noch keine Straße eingetragen.</p>'; return; }
+  const R = ui.rep = ui.rep && orte.includes(ui.rep.ort) ? ui.rep : { ort: currentOrt(), off: new Set(), list: true };
+  const all = S.streets.filter(s => ortOf(s) === R.ort).sort((a, b) => natSort(a.strasse, b.strasse));
+  // Vorschlag: vom ersten bis zum letzten Tag in diesem Gebiet
+  const allIds = new Set(all.map(s => s.id));
+  const days = S.bells.filter(b => allIds.has(b.streetId)).flatMap(b => b.visits.map(v => ymd(v.ts))).sort();
+  const from = R.from || days[0] || today(), to = R.to || days[days.length - 1] || today();
+  const streets = all.filter(s => !R.off.has(s.id));
+  const { units, appts, c, rings } = areaReport(streets, from, to);
+  const count = {};
+  units.forEach(x => { const key = x.cls === 'p-bl' ? 'Termin / Wiedervorlage' : x.st; (count[key] = count[key] || { n: 0, cls: x.cls }).n++; });
+  const groups = Object.values(units.reduce((g, x) => { const k = norm(x.s.strasse); (g[k] = g[k] || []).push(x); return g; }, {})).sort((a, b) => natSort(a[0].s.strasse, b[0].s.strasse));
+  groups.forEach(g => g.sort((x, y) => natSort(x.b.nr, y.b.nr)));
+  const cells = n => `<td class="c">${n[0]}</td>${[1, 2, 3, 4].map(i => `<td class="c">${n[i]} <small>(${pct(n[i], n[0])})</small></td>`).join('')}`;
+  const head = first => `<thead><tr><th>${first}</th><th class="c">WE</th>${STEP_NAMES.slice(1).map(n => `<th class="c">${n}</th>`).join('')}</tr></thead>`;
+  const perDay = {};
+  units.forEach(x => x.vs.forEach(v => { const k = ymd(v.ts), d = perDay[k] = perDay[k] || new Map(); d.set(x.b.id, Math.max(d.get(x.b.id) ?? 0, v.level)); }));
+  const dayKeys = Object.keys(perDay).sort();
+  document.title = `Gebiet ${R.ort} ${deDate(from)} bis ${deDate(to)}`;
+  $('#app').innerHTML = `
+    <a class="back noprint" href="#/stat">‹ Statistik</a>
+    <div class="card noprint"><b>Gebiets-PDF erstellen</b>
+      <label for="rOrt">Gebiet</label><select id="rOrt">${orte.map(o => `<option ${o === R.ort ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>
+      <div class="grid2"><div><label for="rFrom">Von</label><input type="date" id="rFrom" value="${from}"></div><div><label for="rTo">Bis</label><input type="date" id="rTo" value="${to}"></div></div>
+      ${all.length > 1 ? `<details ${R.pick ? 'open' : ''} id="rPick"><summary class="muted" style="padding:12px 0 6px">Straßen: ${streets.length === all.length ? 'alle ' + all.length : streets.length + ' von ' + all.length}</summary>
+        ${all.map(s => `<label class="chk"><input type="checkbox" data-st="${s.id}" ${R.off.has(s.id) ? '' : 'checked'}> ${esc(s.strasse)}</label>`).join('')}</details>` : ''}
+      <label class="chk"><input type="checkbox" id="rList" ${R.list ? 'checked' : ''}> Kundenliste mit Namen anhängen</label>
+      <button class="prim" style="margin-top:10px" onclick="window.print()">Als PDF speichern / drucken</button></div>
+    <div class="phead"><h1>Gebiet ${esc(R.ort)}</h1><b>${from === to ? deDate(from) : deDate(from) + ' bis ' + deDate(to)}</b></div>
+    ${units.length ? `<p class="sub">${units.length} ${units.length === 1 ? 'Wohneinheit' : 'Wohneinheiten'} · ${rings}-mal geklingelt · ${groups.length} ${groups.length === 1 ? 'Straße' : 'Straßen'} · ${dayKeys.length} ${dayKeys.length === 1 ? 'Tag' : 'Tage'} · ${appts} ${appts === 1 ? 'Termin' : 'Termine'} vereinbart</p>
+    ${kpiTiles(c)}${countPills(count)}
+    ${topList(units.filter(x => isHot(x.b) || ['p-bl', 'p-ok'].includes(x.cls)))}
+    <h2>Nach Straße</h2><div class="tbl"><table class="print sum">${head('Straße')}<tbody>${groups.map(g => `<tr><td>${esc(g[0].s.strasse)}</td>${cells(countLevels(g.map(x => x.lv)))}</tr>`).join('')}<tr class="total"><td>Gesamt</td>${cells(c)}</tr></tbody></table></div>
+    ${dayKeys.length > 1 ? `<h2>Nach Tag</h2><div class="tbl"><table class="print sum">${head('Tag')}<tbody>${dayKeys.map(k => `<tr><td>${wd(k)} ${deDate(k)}</td>${cells(countLevels([...perDay[k].values()]))}</tr>`).join('')}</tbody></table></div>
+      <p class="muted">Wer an mehreren Tagen besucht wurde, steht hier bei jedem Tag. In der Gesamtauswertung zählt jede Wohneinheit nur einmal.</p>` : ''}
+    ${R.list ? groups.map(g => streetTable(g[0].s.strasse, `${g.length} WE · ${g.filter(x => x.lv >= 1).length} angetroffen`, g, 'Besuche', x => (x.vs.length > 1 ? x.vs.length + '×, ' : '') + deShort(ymd(Math.max(...x.vs.map(v => v.ts)))))).join('') : ''}` : '<p class="muted">In diesem Zeitraum gibt es hier keine Einträge.</p>'}`;
+  const redo = () => { const y = scrollY; viewArea(); window.scrollTo(0, y); };
+  $('#rOrt').onchange = e => { ui.rep = { ort: e.target.value, off: new Set(), list: R.list }; redo(); };
+  const setDates = () => { const a = $('#rFrom').value || from, z = $('#rTo').value || to; [R.from, R.to] = a <= z ? [a, z] : [z, a]; redo(); };
+  $('#rFrom').onchange = setDates; $('#rTo').onchange = setDates;
+  $('#rList').onchange = e => { R.list = e.target.checked; redo(); };
+  if ($('#rPick')) $('#rPick').ontoggle = e => R.pick = e.target.open;
+  document.querySelectorAll('[data-st]').forEach(x => x.onchange = () => { x.checked ? R.off.delete(x.dataset.st) : R.off.add(x.dataset.st); redo(); });
 }
 
 // ---------- Einstellungen ----------
@@ -1121,7 +1247,8 @@ function viewSettings() {
     <h2>So funktioniert's</h2>
     <div class="card muted">
       <p style="margin-top:0">📍 <b>Hier starten</b> erkennt die Straße und lädt die Hausnummern aus OpenStreetMap. Dafür geht nur dein Standort raus, keine Namen.</p>
-      <p>🔔 Pro Haus <b>+ Klingel</b>, Namen eintippen oder einsprechen, dann antippen, wie weit du gekommen bist. In der Straße siehst du bei jeder Klingel sofort den Stand.</p>
+      <p>🔔 Pro Haus <b>+ Klingel</b>, Namen eintippen oder einsprechen, dann antippen, wie weit du gekommen bist. In der Straße steht jedes Haus in einer Zeile mit dem Stand, antippen klappt es auf. Oben eine Nummer eingeben springt direkt hin oder legt sie neu an.</p>
+      <p>📄 <b>Gebiets-PDF</b> (Statistik): Gebiet und Zeitraum wählen, jede Wohneinheit zählt nur einmal.</p>
       <p>🚪 <b>Tür-Modus</b> (in der Straße): Nummer für Nummer, ein Tipp pro Tür, springt selbst weiter. Vertippt? „Rückgängig“ antippen.</p>
       <p>🔁 <b>Nochmal klingeln</b> (Start oder Liste) zeigt alle, die nicht da waren, in dem Ort, in dem du zuletzt warst. Andere Orte kannst du oben antippen.</p>
       <p>🔥 <b>HOTSALE</b> markierst du in der Klingel und schreibst dazu, was geht. Alle zusammen stehen unter Liste.</p>
@@ -1173,4 +1300,21 @@ darkMq.addEventListener?.('change', applyTheme);
 // Browser bitten, die Daten bei Platzmangel nicht von selbst wegzuräumen
 navigator.storage?.persist?.().catch(() => {});
 applyTheme();
+
+// ---------- Pfeile: ganz hoch, ganz runter (nur auf langen Seiten) ----------
+const jumpBox = document.createElement('div');
+jumpBox.className = 'jump noprint';
+jumpBox.innerHTML = '<button aria-label="Ganz nach oben">↑</button><button aria-label="Ganz nach unten">↓</button>';
+document.body.appendChild(jumpBox);
+const [jumpUp, jumpDown] = jumpBox.children;
+jumpUp.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+jumpDown.onclick = () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+function showJump() {
+  const max = document.documentElement.scrollHeight - innerHeight;
+  jumpBox.style.display = max > innerHeight * 0.6 ? '' : 'none';
+  jumpUp.disabled = scrollY < 40; jumpDown.disabled = scrollY > max - 40;
+}
+window.addEventListener('scroll', showJump, { passive: true });
+window.addEventListener('resize', showJump);
+new ResizeObserver(showJump).observe($('#app'));
 render();
