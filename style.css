@@ -140,11 +140,12 @@ label.chk{display:flex;align-items:center;gap:10px;color:var(--tx);font-size:15p
 label.chk input{width:20px;height:20px;flex:none}
 /* Listen für PDF und Druck */
 .phead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px}
-.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:8px 0 10px}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0 10px}
 .tiles div{background:var(--card);border:1px solid var(--bd);border-top:4px solid var(--tx2);border-radius:8px;padding:8px 2px 6px;text-align:center;min-width:0}
 .tiles b{display:block;font-size:24px;line-height:1.15}
 .tiles span{display:block;font-size:11px;color:var(--tx2);overflow-wrap:anywhere}
 .tiles small{font-size:13px;font-weight:600}
+.tiles i{display:block;font-style:normal;font-size:11px;color:var(--tx2)}
 .tiles .t4{border-top-color:#2f7d32}
 .counts{margin:0 0 12px;line-height:2}
 .top{list-style:none;margin:0 0 14px;padding:0;background:var(--card);border:1px solid var(--hot);border-left-width:5px;border-radius:8px}
@@ -169,10 +170,14 @@ table.print .pill{display:inline-block;white-space:normal;border-radius:6px;padd
 @media print{
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 html,body{font-size:12px;background:#fff}
-.tbl{overflow:visible}
+.tbl{overflow:visible}.tiles{grid-template-columns:repeat(6,1fr)}.tiles i{font-size:9px}
 table.print{font-size:11px}table.print.day,table.print.sum{min-width:0}table.print td{padding:2px 6px}table.print .pill{font-size:10.5px;padding:1px 6px}
 tr,.tiles,.top li{break-inside:avoid}thead{display:table-header-group}h1,h2,thead{break-after:avoid}
 }
 .sbar{position:sticky;top:0;z-index:4;display:flex;gap:6px;align-items:center;background:var(--bg);margin:-12px -14px 4px;padding:calc(8px + env(safe-area-inset-top)) 14px 8px}
 .sbar .back{position:static;margin:0;flex:none;box-shadow:none}
 .sbar input{flex:1}
+.qty{display:flex;align-items:center;gap:12px}
+.qty button{min-height:42px;width:46px;padding:0;font-size:22px;font-weight:700}
+.qty button:disabled{opacity:.3}
+.qty b{min-width:18px;text-align:center;font-size:18px}
