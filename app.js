@@ -673,9 +673,9 @@ function viewBell(id) {
       ${resultChoices(f).map(([k, l, c]) => `<button class="full ${c}" data-res="${k}" style="margin-top:8px">${l}</button>`).join('')}</div>` : ''}
     <h2>Wie weit bist du heute gekommen?</h2>
     <div class="grid2 steps">${LEVELS.map((l, i) => `<button data-lv="${i}" class="${v && v.level === i ? 'on' : ''} ${i === 4 ? 'win' : ''}" ${i === 4 ? 'style="grid-column:span 2"' : ''}>${l}</button>`).join('')}</div>
-    ${v && v.level === 4 || b.products.length ? `<h2>Was hat er genommen?</h2><div class="chips">${PRODUCTS.map(p => `<button data-pr="${p}" class="${b.products.includes(p) ? 'on' : ''}">${p}</button>`).join('')}</div>
-      ${b.products.length ? `<div class="card" style="margin-top:8px">${b.products.map(p => `<div class="row" style="cursor:default"><span>${esc(p)}</span><span class="qty"><button data-qty="-1" data-qp="${esc(p)}" aria-label="${esc(p)} weniger" ${qtyOf(b, p) > 1 ? '' : 'disabled'}>−</button><b>${qtyOf(b, p)}</b><button data-qty="1" data-qp="${esc(p)}" aria-label="${esc(p)} mehr">+</button></span></div>`).join('')}
-        <p class="muted" style="margin:8px 2px 0">Zusammen ${b.products.reduce((n, p) => n + qtyOf(b, p), 0)} ${b.products.reduce((n, p) => n + qtyOf(b, p), 0) === 1 ? 'Vertrag' : 'Verträge'}</p></div>` : ''}` : ''}
+    ${b.visits.some(x => x.level === 4) || b.products.length ? `<h2>Verträge</h2><div class="card">
+      ${b.products.length ? b.products.map(p => `<div class="row" style="cursor:default"><span>${esc(p)}</span><b>${qtyOf(b, p)}×</b></div>`).join('') : '<p class="muted" style="margin:2px 2px 8px">Noch keine Verträge eingetragen. Zählt als ein Vertrag.</p>'}
+      <button class="full${b.products.length ? '' : ' enter'}" id="deals" style="margin-top:8px">${b.products.length ? `Verträge ändern · zusammen ${contractSum(b)}` : 'Verträge eintragen'}</button></div>` : ''}
     <h2>Ergebnis</h2>
     <div class="grid2 outs">${Object.entries(OUTCOMES).map(([k, l]) => `<button data-out="${k}" class="${(k === 'termin' || k === 'wv') ? (f.type === k ? 'on' : '') : (b.outcome === k ? 'on' : '')}">${l}</button>`).join('')}</div>
     ${b.followUp ? `<div class="card" style="margin-top:10px">${f.after ? '<p class="muted" style="margin:0 0 4px">Termin mit Kunde nach Abschluss · im Kalender lila</p>' : ''}
@@ -697,12 +697,13 @@ function viewBell(id) {
   $('#hot').onclick = () => upd(() => b.hot = !isHot(b));
   document.querySelectorAll('[data-kt]').forEach(x => x.onclick = () => upd(() => b.ktyp = ktypOf(b) === x.dataset.kt ? '' : x.dataset.kt));
   if ($('#hotNote')) { $('#hotNote').oninput = e => upd(() => b.hotNote = e.target.value, false); setupMic($('#hotMic'), $('#hotNote')); }
-  document.querySelectorAll('[data-res]').forEach(x => x.onclick = () => upd(() => finishAppt(b, x.dataset.res)));
-  const askDone = async () => { const x = await askResult(b); if (x) upd(() => finishAppt(b, x)); };
+  const finish = x => { upd(() => finishAppt(b, x)); if (x === 'abschluss') askDeals(); };
+  document.querySelectorAll('[data-res]').forEach(x => x.onclick = () => finish(x.dataset.res));
+  const askDone = async () => { const x = await askResult(b); if (x) finish(x); };
   if ($('#fuDone')) $('#fuDone').onclick = askDone;
   setupMic($('#nameMic'), $('#name'));
   setupMic($('#noteMic'), $('#note'));
-  document.querySelectorAll('[data-lv]').forEach(btn => btn.onclick = () => upd(() => {
+  document.querySelectorAll('[data-lv]').forEach(btn => btn.onclick = () => { upd(() => {
     const lv = +btn.dataset.lv;
     const cur = todayVisit(b);
     if (cur && cur.level === lv) { b.visits = b.visits.filter(x => x !== cur); }
@@ -711,15 +712,9 @@ function viewBell(id) {
     b.closed = b.visits.some(x => x.level === 4) || b.outcome === 'kein' || b.outcome === 'nie';
     if (lv === 4 && todayVisit(b)?.level === 4 && b.followUp && !b.followUp.after) resolveAppt(b, 'abschluss');
     if (todayVisit(b)?.level !== 4) reopenAppt(b, 'abschluss');
-  }));
-  document.querySelectorAll('[data-qty]').forEach(x => x.onclick = () => upd(() => {
-    const p = x.dataset.qp; b.qty = { ...b.qty, [p]: Math.max(1, qtyOf(b, p) + +x.dataset.qty) };
-  }));
-  document.querySelectorAll('[data-pr]').forEach(btn => btn.onclick = () => upd(() => {
-    const p = btn.dataset.pr;
-    if (b.qty) delete b.qty[p];
-    b.products = b.products.includes(p) ? b.products.filter(x => x !== p) : [...b.products, p];
-  }));
+  }); if (+btn.dataset.lv === 4 && todayVisit(b)?.level === 4) askDeals(); });
+  const askDeals = async () => { await editDeals(b); ui.keepScroll = scrollY; if (location.hash === '#/k/' + id) viewBell(id); };
+  if ($('#deals')) $('#deals').onclick = askDeals;
   document.querySelectorAll('[data-out]').forEach(btn => btn.onclick = () => b.followUp && b.followUp.type === btn.dataset.out ? askDone() : upd(() => {
     const k = btn.dataset.out;
     if (k === 'termin' || k === 'wv') {
@@ -751,6 +746,30 @@ function viewBell(id) {
     S.bells = S.bells.filter(x => x.id !== id); save(); go('#/s/' + s.id);
   };
   gcalPreload();
+}
+// Verträge auswählen: öffnet sich beim Tippen auf „Abschluss“, jede Änderung ist sofort gespeichert
+function editDeals(b) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'modal';
+    const count = p => b.products.includes(p) ? qtyOf(b, p) : 0;
+    const list = [...new Set([...PRODUCTS, ...b.products])];
+    const draw = () => {
+      d.innerHTML = `<div class="box"><h3>Welche Verträge waren es?</h3><p class="muted" style="margin:0 0 4px">${esc(b.name)}: Tipp auf + bei jedem Vertrag.</p>
+        ${list.map((p, i) => `<div class="deal${count(p) ? ' on' : ''}"><span>${esc(p)}</span><span class="qty"><button data-q="-1" data-i="${i}" aria-label="${esc(p)} weniger" ${count(p) ? '' : 'disabled'}>−</button><b>${count(p)}</b><button data-q="1" data-i="${i}" aria-label="${esc(p)} mehr">+</button></span></div>`).join('')}
+        <button class="prim" data-ok style="margin-top:12px">✓ Fertig${contractSum(b) ? ` · ${contractSum(b)} ${contractSum(b) === 1 ? 'Vertrag' : 'Verträge'}` : ''}</button></div>`;
+      d.querySelectorAll('[data-q]').forEach(x => x.onclick = () => {
+        const p = list[x.dataset.i], n = count(p) + +x.dataset.q, y = d.firstChild.scrollTop;
+        b.products = n < 1 ? b.products.filter(z => z !== p) : b.products.includes(p) ? b.products : [...b.products, p];
+        b.qty = { ...b.qty, [p]: n }; if (n < 2) delete b.qty[p];
+        save(); draw(); d.firstChild.scrollTop = y;
+      });
+      d.querySelector('[data-ok]').onclick = done;
+    };
+    const done = () => { d.remove(); window.removeEventListener('hashchange', done); res(); };
+    window.addEventListener('hashchange', done);
+    d.onclick = e => { if (e.target === d) done(); };
+    draw(); document.body.appendChild(d);
+  });
 }
 function dropFollowUp(b) {
   if (b.followUp && b.followUp.gcal) gcalDelete(b.followUp.gcal);
@@ -912,13 +931,14 @@ function countLevels(levels) {
 const stepPct = (c, i) => pct(c[i], c[i === 2 ? 1 : 0]);
 // Verträge: jedes Produkt einer, mehrere vom selben stehen in b.qty
 const qtyOf = (b, p) => (b.qty && b.qty[p]) || 1;
+const contractSum = b => b.products.reduce((n, p) => n + qtyOf(b, p), 0);
 const prodText = b => b.products.map(p => (qtyOf(b, p) > 1 ? qtyOf(b, p) + '× ' : '') + p).join(' + ');
 // Verträge im Zeitraum. Ein Abschluss ohne eingetragenes Produkt zählt als ein Vertrag. Die Produkte stehen beim
 // Kunden, nicht beim Besuch: Bei mehreren Abschluss-Tagen bekommt jeder frühere Tag einen, der letzte den Rest.
 function contractsIn(bells, from, to) {
   return bells.reduce((sum, b) => {
     const wins = [...new Set(b.visits.filter(v => v.level === 4).map(v => ymd(v.ts)))].sort();
-    const total = b.products.reduce((n, p) => n + qtyOf(b, p), 0);
+    const total = contractSum(b);
     return sum + wins.reduce((n, k, i) => n + (k < from || k > to ? 0 : i < wins.length - 1 ? 1 : Math.max(1, total - i)), 0);
   }, 0);
 }

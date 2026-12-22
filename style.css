@@ -181,3 +181,5 @@ tr,.tiles,.top li{break-inside:avoid}thead{display:table-header-group}h1,h2,thea
 .qty button{min-height:42px;width:46px;padding:0;font-size:22px;font-weight:700}
 .qty button:disabled{opacity:.3}
 .qty b{min-width:18px;text-align:center;font-size:18px}
+.deal{display:flex;align-items:center;justify-content:space-between;padding:5px 4px 5px 10px;border-bottom:1px solid var(--bd)}
+.deal.on{background:var(--okbg);color:var(--ok);font-weight:700;border-radius:8px}
