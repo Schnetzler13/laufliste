@@ -185,5 +185,6 @@ tr,.tiles,.top li{break-inside:avoid}thead{display:table-header-group}h1,h2,thea
 .deal.on{background:var(--okbg);color:var(--ok);font-weight:700;border-radius:8px}
 .deal.grp{width:100%;border:0;border-bottom:1px solid var(--bd);border-radius:0;background:transparent;min-height:52px;padding-right:16px}
 .deal.grp.on{background:var(--okbg);border-radius:8px}
-.deal.sub{margin-left:14px}
-.modal .prim[data-ok]{position:sticky;bottom:0}
+.deal.sub{margin:0 0 0 14px;font-size:16px}
+.deal.sub:not(.on){color:var(--tx)}
+.modal .prim[data-ok]{position:sticky;bottom:0;box-shadow:0 0 0 8px var(--card),0 18px 0 8px var(--card)}
