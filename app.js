@@ -5,6 +5,12 @@ const LEVELS = ['Nicht da', 'Angetroffen', 'Reingekommen', 'Beratung', 'Abschlus
 const STEP_NAMES = ['WE', 'angetroffen', 'reingekommen', 'Beratungen', 'Abschlüsse'];
 const STEP_ONE = ['WE', 'angetroffen', 'reingekommen', 'Beratung', 'Abschluss'];
 const PRODUCTS = ['Kabel', 'CableMax', 'GigaTV', 'Mobil', 'FamilyCard', 'DSL', 'Glasfaser', 'GigaCube', 'Upsell'];
+// Produkte mit mehreren Arten: gespeichert wird die genaue Art, z. B. „Mobil XS“. Ältere Einträge heißen nur „Mobil“ und bleiben gültig.
+const VARIANTS = {
+  Mobil: ['Mobil XS', 'Mobil S', 'Mobil M', 'Mobil L', 'Mobil XL', 'Red+ Data'],
+  FamilyCard: ['FamilyCard S', 'FamilyCard M', 'FamilyCard L', 'FamilyCard XL'],
+  Upsell: ['Upsell unter 5 €', 'Upsell 5 bis 9,99 €', 'Upsell 10 bis 14,99 €', 'Upsell ab 15 €']
+};
 const OUTCOMES = { kein: 'Kein Interesse', nie: 'Nicht mehr klingeln', termin: 'Termin', wv: 'Wiedervorlage' };
 
 // Was aus einem Termin geworden ist (steht in b.history, bleibt für Statistik und PDF erhalten)
@@ -752,16 +758,33 @@ function editDeals(b) {
   return new Promise(res => {
     const d = document.createElement('div'); d.className = 'modal';
     const count = p => b.products.includes(p) ? qtyOf(b, p) : 0;
-    const list = [...new Set([...PRODUCTS, ...b.products])];
+    const kinds = PRODUCTS.flatMap(p => VARIANTS[p] || [p]);
+    const list = [...new Set([...kinds, ...b.products])];
+    const kindsOf = p => [...(b.products.includes(p) || old.has(p) ? [p] : []), ...VARIANTS[p]];
+    const old = new Set(b.products.filter(p => VARIANTS[p]));
+    const open = new Set(Object.keys(VARIANTS).filter(p => kindsOf(p).some(count)));
+    const row = (p, sub) => `<div class="deal${count(p) ? ' on' : ''}${sub ? ' sub' : ''}"><span>${esc(VARIANTS[p] ? p + ' (ohne Angabe)' : p)}</span><span class="qty"><button data-q="-1" data-i="${list.indexOf(p)}" aria-label="${esc(p)} weniger" ${count(p) ? '' : 'disabled'}>−</button><b>${count(p)}</b><button data-q="1" data-i="${list.indexOf(p)}" aria-label="${esc(p)} mehr">+</button></span></div>`;
+    const group = p => {
+      const n = kindsOf(p).reduce((x, k) => x + count(k), 0);
+      return `<button class="deal grp${n ? ' on' : ''}" data-g="${p}"><span>${p}</span><span>${n ? n + ' ' : ''}${open.has(p) ? '▾' : '▸'}</span></button>${open.has(p) ? kindsOf(p).map(k => row(k, true)).join('') : ''}`;
+    };
+    const rest = b.products.filter(p => !kinds.includes(p) && !VARIANTS[p]);
     const draw = () => {
       d.innerHTML = `<div class="box"><h3>Welche Verträge waren es?</h3><p class="muted" style="margin:0 0 4px">${esc(b.name)}: Tipp auf + bei jedem Vertrag.</p>
-        ${list.map((p, i) => `<div class="deal${count(p) ? ' on' : ''}"><span>${esc(p)}</span><span class="qty"><button data-q="-1" data-i="${i}" aria-label="${esc(p)} weniger" ${count(p) ? '' : 'disabled'}>−</button><b>${count(p)}</b><button data-q="1" data-i="${i}" aria-label="${esc(p)} mehr">+</button></span></div>`).join('')}
+        ${PRODUCTS.map(p => VARIANTS[p] ? group(p) : row(p)).join('')}${rest.map(p => row(p)).join('')}
         <button class="prim" data-ok style="margin-top:12px">✓ Fertig${contractSum(b) ? ` · ${contractSum(b)} ${contractSum(b) === 1 ? 'Vertrag' : 'Verträge'}` : ''}</button></div>`;
       d.querySelectorAll('[data-q]').forEach(x => x.onclick = () => {
         const p = list[x.dataset.i], n = count(p) + +x.dataset.q, y = d.firstChild.scrollTop;
         b.products = n < 1 ? b.products.filter(z => z !== p) : b.products.includes(p) ? b.products : [...b.products, p];
         b.qty = { ...b.qty, [p]: n }; if (n < 2) delete b.qty[p];
         save(); draw(); d.firstChild.scrollTop = y;
+      });
+      d.querySelectorAll('[data-g]').forEach(x => x.onclick = () => {
+        const y = d.firstChild.scrollTop, g = x.dataset.g;
+        if (!open.delete(g)) open.add(g);
+        draw(); d.firstChild.scrollTop = y;
+        // Aufgeklappte Arten ganz ins Bild holen
+        if (open.has(g)) [...d.querySelectorAll(`[data-g="${g}"] ~ .sub`)].slice(0, kindsOf(g).length).pop().scrollIntoView({ block: 'nearest' });
       });
       d.querySelector('[data-ok]').onclick = done;
     };

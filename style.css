@@ -183,3 +183,7 @@ tr,.tiles,.top li{break-inside:avoid}thead{display:table-header-group}h1,h2,thea
 .qty b{min-width:18px;text-align:center;font-size:18px}
 .deal{display:flex;align-items:center;justify-content:space-between;padding:5px 4px 5px 10px;border-bottom:1px solid var(--bd)}
 .deal.on{background:var(--okbg);color:var(--ok);font-weight:700;border-radius:8px}
+.deal.grp{width:100%;border:0;border-bottom:1px solid var(--bd);border-radius:0;background:transparent;min-height:52px;padding-right:16px}
+.deal.grp.on{background:var(--okbg);border-radius:8px}
+.deal.sub{margin-left:14px}
+.modal .prim[data-ok]{position:sticky;bottom:0}
