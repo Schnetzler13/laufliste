@@ -5,6 +5,12 @@ const LEVELS = ['Nicht da', 'Angetroffen', 'Reingekommen', 'Beratung', 'Abschlus
 const STEP_NAMES = ['WE', 'angetroffen', 'reingekommen', 'Beratungen', 'Abschlüsse'];
 const STEP_ONE = ['WE', 'angetroffen', 'reingekommen', 'Beratung', 'Abschluss'];
 const PRODUCTS = ['Kabel', 'CableMax', 'GigaTV', 'Mobil', 'FamilyCard', 'DSL', 'Glasfaser', 'GigaCube', 'Upsell'];
+// Produkte mit mehreren Arten: gespeichert wird die genaue Art, z. B. „Mobil XS“. Ältere Einträge heißen nur „Mobil“ und bleiben gültig.
+const VARIANTS = {
+  Mobil: ['Mobil XS', 'Mobil S', 'Mobil M', 'Mobil L', 'Mobil XL', 'Red+ Data'],
+  FamilyCard: ['FamilyCard S', 'FamilyCard M', 'FamilyCard L', 'FamilyCard XL'],
+  Upsell: ['Upsell unter 5 €', 'Upsell 5 bis 9,99 €', 'Upsell 10 bis 14,99 €', 'Upsell ab 15 €']
+};
 const OUTCOMES = { kein: 'Kein Interesse', nie: 'Nicht mehr klingeln', termin: 'Termin', wv: 'Wiedervorlage' };
 
 // Was aus einem Termin geworden ist (steht in b.history, bleibt für Statistik und PDF erhalten)
@@ -673,7 +679,9 @@ function viewBell(id) {
       ${resultChoices(f).map(([k, l, c]) => `<button class="full ${c}" data-res="${k}" style="margin-top:8px">${l}</button>`).join('')}</div>` : ''}
     <h2>Wie weit bist du heute gekommen?</h2>
     <div class="grid2 steps">${LEVELS.map((l, i) => `<button data-lv="${i}" class="${v && v.level === i ? 'on' : ''} ${i === 4 ? 'win' : ''}" ${i === 4 ? 'style="grid-column:span 2"' : ''}>${l}</button>`).join('')}</div>
-    ${v && v.level === 4 || b.products.length ? `<h2>Was hat er genommen?</h2><div class="chips">${PRODUCTS.map(p => `<button data-pr="${p}" class="${b.products.includes(p) ? 'on' : ''}">${p}</button>`).join('')}</div>` : ''}
+    ${b.visits.some(x => x.level === 4) || b.products.length ? `<h2>Verträge</h2><div class="card">
+      ${b.products.length ? b.products.map(p => `<div class="row" style="cursor:default"><span>${esc(p)}</span><b>${qtyOf(b, p)}×</b></div>`).join('') : '<p class="muted" style="margin:2px 2px 8px">Noch keine Verträge eingetragen. Zählt als ein Vertrag.</p>'}
+      <button class="full${b.products.length ? '' : ' enter'}" id="deals" style="margin-top:8px">${b.products.length ? `Verträge ändern · zusammen ${contractSum(b)}` : 'Verträge eintragen'}</button></div>` : ''}
     <h2>Ergebnis</h2>
     <div class="grid2 outs">${Object.entries(OUTCOMES).map(([k, l]) => `<button data-out="${k}" class="${(k === 'termin' || k === 'wv') ? (f.type === k ? 'on' : '') : (b.outcome === k ? 'on' : '')}">${l}</button>`).join('')}</div>
     ${b.followUp ? `<div class="card" style="margin-top:10px">${f.after ? '<p class="muted" style="margin:0 0 4px">Termin mit Kunde nach Abschluss · im Kalender lila</p>' : ''}
@@ -695,12 +703,13 @@ function viewBell(id) {
   $('#hot').onclick = () => upd(() => b.hot = !isHot(b));
   document.querySelectorAll('[data-kt]').forEach(x => x.onclick = () => upd(() => b.ktyp = ktypOf(b) === x.dataset.kt ? '' : x.dataset.kt));
   if ($('#hotNote')) { $('#hotNote').oninput = e => upd(() => b.hotNote = e.target.value, false); setupMic($('#hotMic'), $('#hotNote')); }
-  document.querySelectorAll('[data-res]').forEach(x => x.onclick = () => upd(() => finishAppt(b, x.dataset.res)));
-  const askDone = async () => { const x = await askResult(b); if (x) upd(() => finishAppt(b, x)); };
+  const finish = x => { upd(() => finishAppt(b, x)); if (x === 'abschluss') askDeals(); };
+  document.querySelectorAll('[data-res]').forEach(x => x.onclick = () => finish(x.dataset.res));
+  const askDone = async () => { const x = await askResult(b); if (x) finish(x); };
   if ($('#fuDone')) $('#fuDone').onclick = askDone;
   setupMic($('#nameMic'), $('#name'));
   setupMic($('#noteMic'), $('#note'));
-  document.querySelectorAll('[data-lv]').forEach(btn => btn.onclick = () => upd(() => {
+  document.querySelectorAll('[data-lv]').forEach(btn => btn.onclick = () => { upd(() => {
     const lv = +btn.dataset.lv;
     const cur = todayVisit(b);
     if (cur && cur.level === lv) { b.visits = b.visits.filter(x => x !== cur); }
@@ -709,11 +718,9 @@ function viewBell(id) {
     b.closed = b.visits.some(x => x.level === 4) || b.outcome === 'kein' || b.outcome === 'nie';
     if (lv === 4 && todayVisit(b)?.level === 4 && b.followUp && !b.followUp.after) resolveAppt(b, 'abschluss');
     if (todayVisit(b)?.level !== 4) reopenAppt(b, 'abschluss');
-  }));
-  document.querySelectorAll('[data-pr]').forEach(btn => btn.onclick = () => upd(() => {
-    const p = btn.dataset.pr;
-    b.products = b.products.includes(p) ? b.products.filter(x => x !== p) : [...b.products, p];
-  }));
+  }); if (+btn.dataset.lv === 4 && todayVisit(b)?.level === 4) askDeals(); });
+  const askDeals = async () => { await editDeals(b); ui.keepScroll = scrollY; if (location.hash === '#/k/' + id) viewBell(id); };
+  if ($('#deals')) $('#deals').onclick = askDeals;
   document.querySelectorAll('[data-out]').forEach(btn => btn.onclick = () => b.followUp && b.followUp.type === btn.dataset.out ? askDone() : upd(() => {
     const k = btn.dataset.out;
     if (k === 'termin' || k === 'wv') {
@@ -745,6 +752,47 @@ function viewBell(id) {
     S.bells = S.bells.filter(x => x.id !== id); save(); go('#/s/' + s.id);
   };
   gcalPreload();
+}
+// Verträge auswählen: öffnet sich beim Tippen auf „Abschluss“, jede Änderung ist sofort gespeichert
+function editDeals(b) {
+  return new Promise(res => {
+    const d = document.createElement('div'); d.className = 'modal';
+    const count = p => b.products.includes(p) ? qtyOf(b, p) : 0;
+    const kinds = PRODUCTS.flatMap(p => VARIANTS[p] || [p]);
+    const list = [...new Set([...kinds, ...b.products])];
+    const kindsOf = p => [...(b.products.includes(p) || old.has(p) ? [p] : []), ...VARIANTS[p]];
+    const old = new Set(b.products.filter(p => VARIANTS[p]));
+    const open = new Set(Object.keys(VARIANTS).filter(p => kindsOf(p).some(count)));
+    const row = (p, sub) => `<div class="deal${count(p) ? ' on' : ''}${sub ? ' sub' : ''}"><span>${esc(VARIANTS[p] ? p + ' (ohne Angabe)' : p)}</span><span class="qty"><button data-q="-1" data-i="${list.indexOf(p)}" aria-label="${esc(p)} weniger" ${count(p) ? '' : 'disabled'}>−</button><b>${count(p)}</b><button data-q="1" data-i="${list.indexOf(p)}" aria-label="${esc(p)} mehr">+</button></span></div>`;
+    const group = p => {
+      const n = kindsOf(p).reduce((x, k) => x + count(k), 0);
+      return `<button class="deal grp${n ? ' on' : ''}" data-g="${p}"><span>${p}</span><span>${n ? n + ' ' : ''}${open.has(p) ? '▾' : '▸'}</span></button>${open.has(p) ? kindsOf(p).map(k => row(k, true)).join('') : ''}`;
+    };
+    const rest = b.products.filter(p => !kinds.includes(p) && !VARIANTS[p]);
+    const draw = () => {
+      d.innerHTML = `<div class="box"><h3>Welche Verträge waren es?</h3><p class="muted" style="margin:0 0 4px">${esc(b.name)}: Tipp auf + bei jedem Vertrag.</p>
+        ${PRODUCTS.map(p => VARIANTS[p] ? group(p) : row(p)).join('')}${rest.map(p => row(p)).join('')}
+        <button class="prim" data-ok style="margin-top:12px">✓ Fertig${contractSum(b) ? ` · ${contractSum(b)} ${contractSum(b) === 1 ? 'Vertrag' : 'Verträge'}` : ''}</button></div>`;
+      d.querySelectorAll('[data-q]').forEach(x => x.onclick = () => {
+        const p = list[x.dataset.i], n = count(p) + +x.dataset.q, y = d.firstChild.scrollTop;
+        b.products = n < 1 ? b.products.filter(z => z !== p) : b.products.includes(p) ? b.products : [...b.products, p];
+        b.qty = { ...b.qty, [p]: n }; if (n < 2) delete b.qty[p];
+        save(); draw(); d.firstChild.scrollTop = y;
+      });
+      d.querySelectorAll('[data-g]').forEach(x => x.onclick = () => {
+        const y = d.firstChild.scrollTop, g = x.dataset.g;
+        if (!open.delete(g)) open.add(g);
+        draw(); d.firstChild.scrollTop = y;
+        // Aufgeklappte Arten ganz ins Bild holen
+        if (open.has(g)) [...d.querySelectorAll(`[data-g="${g}"] ~ .sub`)].slice(0, kindsOf(g).length).pop().scrollIntoView({ block: 'nearest' });
+      });
+      d.querySelector('[data-ok]').onclick = done;
+    };
+    const done = () => { d.remove(); window.removeEventListener('hashchange', done); res(); };
+    window.addEventListener('hashchange', done);
+    d.onclick = e => { if (e.target === d) done(); };
+    draw(); document.body.appendChild(d);
+  });
 }
 function dropFollowUp(b) {
   if (b.followUp && b.followUp.gcal) gcalDelete(b.followUp.gcal);
@@ -902,6 +950,22 @@ function countLevels(levels) {
   levels.forEach(l => { for (let i = 0; i <= l; i++) c[i]++; });
   return c;
 }
+// Reingekommen zählt von den Angetroffenen, alles andere von allen Türen
+const stepPct = (c, i) => pct(c[i], c[i === 2 ? 1 : 0]);
+// Verträge: jedes Produkt einer, mehrere vom selben stehen in b.qty
+const qtyOf = (b, p) => (b.qty && b.qty[p]) || 1;
+const contractSum = b => b.products.reduce((n, p) => n + qtyOf(b, p), 0);
+const prodText = b => b.products.map(p => (qtyOf(b, p) > 1 ? qtyOf(b, p) + '× ' : '') + p).join(' + ');
+// Verträge im Zeitraum. Ein Abschluss ohne eingetragenes Produkt zählt als ein Vertrag. Die Produkte stehen beim
+// Kunden, nicht beim Besuch: Bei mehreren Abschluss-Tagen bekommt jeder frühere Tag einen, der letzte den Rest.
+function contractsIn(bells, from, to) {
+  return bells.reduce((sum, b) => {
+    const wins = [...new Set(b.visits.filter(v => v.level === 4).map(v => ymd(v.ts)))].sort();
+    const total = contractSum(b);
+    return sum + wins.reduce((n, k, i) => n + (k < from || k > to ? 0 : i < wins.length - 1 ? 1 : Math.max(1, total - i)), 0);
+  }, 0);
+}
+const avg = (contracts, deals) => deals ? 'Ø ' + (contracts / deals).toLocaleString('de-DE', { maximumFractionDigits: 1 }) : '–';
 function countDay(k) { return countLevels(Object.values(dayLevels()[k] || {})); }
 function countRange(from, to) {
   const m = dayLevels(); const all = [];
@@ -922,7 +986,7 @@ function funnelSvg(c) {
     const label = `${c[i]} ${(c[i] === 1 ? STEP_ONE : STEP_NAMES)[i]}${goals ? ` (${goals[i]})` : ''}`;
     const two = i && c[0];
     out += `<text class="f${i}" x="${W / 2}" y="${y + (two ? 22 : 30)}" text-anchor="middle" font-size="15" font-weight="${i === 4 ? 700 : 500}">${label}</text>`;
-    if (two) out += `<text class="f${i}" x="${W / 2}" y="${y + 40}" text-anchor="middle" font-size="13">${pct(c[i], c[0])}</text>`;
+    if (two) out += `<text class="f${i}" x="${W / 2}" y="${y + 40}" text-anchor="middle" font-size="13">${stepPct(c, i)}</text>`;
     y += h + 6;
   });
   return `<svg class="funnel" viewBox="0 0 ${W} ${y}" role="img" aria-label="Trichter">${out}</svg>`;
@@ -935,6 +999,7 @@ function viewStats() {
   if (ui.period === 'monat') { from = t.slice(0, 8) + '01'; const d = new Date(from + 'T12:00'); d.setMonth(d.getMonth() - 1); prevFrom = ymd(d); prevTo = addDays(from, -1); label = 'letzten Monat'; }
   if (ui.period === 'alles') { from = '0000'; }
   const c = countRange(from, to);
+  const contracts = contractsIn(S.bells, from, to);
   const p = prevFrom ? countRange(prevFrom, prevTo) : null;
   const m = dayLevels();
   const days = Object.keys(m).sort().reverse();
@@ -949,7 +1014,8 @@ function viewStats() {
     <h1>Statistik</h1>
     <div class="seg">${[['tag', 'Heute'], ['woche', 'Woche'], ['monat', 'Monat'], ['alles', 'Gesamt']].map(([k, l]) => `<button data-p="${k}" class="${ui.period === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="card">${funnelSvg(c)}
-      ${c[0] ? '<p class="muted" style="text-align:center">Prozent: Anteil an allen Türen (WE)</p>' : ''}
+      ${c[0] ? '<p class="muted" style="text-align:center">Prozent: Anteil an allen Türen (WE), „reingekommen“ an den Angetroffenen</p>' : ''}
+      ${c[4] ? `<p style="text-align:center"><b>${contracts} ${contracts === 1 ? 'Vertrag' : 'Verträge'}</b> · ${avg(contracts, c[4])} pro Abschluss</p>` : ''}
       ${cmp(c[0], p && p[0], 'Türen')}${cmp(c[4], p && p[4], 'Abschlüsse')}${cmp(c[3], p && p[3], 'Beratungen')}</div>
     ${c[0] ? `<h2>Deine Quoten</h2><div class="card">
       ${rate(c[1], c[0], 'Tür geht auf')}${rate(c[2], c[1], 'Reingekommen')}${rate(c[3], c[2], 'Beratung daraus')}${rate(c[4], c[3], 'Abschluss aus Beratung')}</div>` : '<p class="muted">Noch keine Türen in diesem Zeitraum. Los geht\'s!</p>'}
@@ -988,7 +1054,7 @@ function isoWeek(k) {
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const monthName = k => MONTHS[+k.slice(5, 7) - 1] + ' ' + k.slice(0, 4);
 const monthEnd = k => ymd(new Date(+k.slice(0, 4), +k.slice(5, 7), 0, 12));
-const dayLine = x => `${x[0]} WE · ${x[1]} angetr. (${pct(x[1], x[0])}) · ${x[3]} Ber. · ${x[4]} Abschl. (${pct(x[4], x[0])})`;
+const dayLine = (x, vt) => `${x[0]} WE · ${x[1]} angetr. (${pct(x[1], x[0])}) · ${x[3]} Ber. · ${x[4]} Abschl. (${pct(x[4], x[0])})${vt ? ` · ${vt} ${vt === 1 ? 'Vertrag' : 'Verträge'}` : ''}`;
 // Alle Tage nach Monat und Woche sortiert, mit einem PDF pro Tag, Woche und Monat
 function dayArchive(m, days) {
   if (!days.length) return '<div class="card"><p class="muted" style="margin:4px">Noch keine Tage.</p></div>';
@@ -999,17 +1065,17 @@ function dayArchive(m, days) {
     const ks = months[mo], open = ui.months[mo] ?? mo === today().slice(0, 7);
     const weeks = group(ks, weekStart);
     return `<div class="ort"><div class="ohd" data-month="${mo}"><div class="l"><div class="t">${monthName(mo)}</div>
-      <div class="s">${ks.length} ${ks.length === 1 ? 'Tag' : 'Tage'} · ${dayLine(sum(ks))}</div></div><span class="pill">${open ? '▾' : '▸'}</span></div>
+      <div class="s">${ks.length} ${ks.length === 1 ? 'Tag' : 'Tage'} · ${dayLine(sum(ks), contractsIn(S.bells, mo + '-01', monthEnd(mo)))}</div></div><span class="pill">${open ? '▾' : '▸'}</span></div>
       ${open ? `<div class="obd"><button class="full enter" data-go="#/bericht/${mo}-01/${monthEnd(mo)}" style="margin:10px 0">${monthName(mo)} als ein PDF</button>
       ${Object.keys(weeks).sort().reverse().map(w => `<div class="week"><div class="l"><b>KW ${isoWeek(w)}</b> <span class="muted">${deShort(w)} bis ${deShort(addDays(w, 6))}</span></div><button data-go="#/bericht/${w}/${addDays(w, 6)}">Woche PDF</button></div>
-        ${weeks[w].map(k => `<div class="row" data-go="#/druck/${k}"><div class="l"><div class="t">${wd(k)} ${deDate(k)}</div><div class="s">${dayLine(countLevels(Object.values(m[k])))}</div></div><span class="pill">PDF ›</span></div>`).join('')}`).join('')}</div>` : ''}</div>`;
+        ${weeks[w].map(k => `<div class="row" data-go="#/druck/${k}"><div class="l"><div class="t">${wd(k)} ${deDate(k)}</div><div class="s">${dayLine(countLevels(Object.values(m[k])), contractsIn(S.bells, k, k))}</div></div><span class="pill">PDF ›</span></div>`).join('')}`).join('')}</div>` : ''}</div>`;
   }).join('');
 }
 // Sammelbericht für Woche oder Monat: eine Zeile pro Tag, dazu Termine und Abschlüsse
 function viewReport(from, to) {
   const m = dayLevels(), days = Object.keys(m).filter(k => k >= from && k <= to).sort();
   const c = countRange(from, to), x = apptCounts(from, to);
-  const line = (l, n) => `<tr><td>${l}</td><td class="c">${n[0]}</td>${[1, 2, 3, 4].map(i => `<td class="c">${n[i]} <small>(${pct(n[i], n[0])})</small></td>`).join('')}</tr>`;
+  const line = (l, n, a, z) => `<tr><td>${l}</td><td class="c">${n[0]}</td>${[1, 2, 3, 4].map(i => `<td class="c">${n[i]} <small>(${stepPct(n, i)})</small></td>`).join('')}<td class="c">${contractsIn(S.bells, a, z)}</td></tr>`;
   const who = b => { const s = street(b.streetId) || {}; return `<td>${esc(b.name)}</td><td>${esc(s.strasse)} ${esc(b.nr)}, ${esc(s.ort)}</td>`; };
   const appts = allAppts().filter(({ a }) => inRange(a.made, from, to) || (a.resolved && inRange(a.resolved, from, to))).sort((p, q) => (p.a.date + (p.a.time || '')).localeCompare(q.a.date + (q.a.time || '')));
   const wins = S.bells.flatMap(b => b.visits.filter(v => v.level === 4 && inRange(v.ts, from, to)).map(v => ({ b, v }))).sort((p, q) => p.v.ts - q.v.ts);
@@ -1018,22 +1084,22 @@ function viewReport(from, to) {
   $('#app').innerHTML = `
     <a class="back noprint" href="#/stat">‹ Statistik</a>
     <div class="phead"><h1>${title}</h1><b>${deDate(from)} bis ${deDate(to)}</b></div>
-    ${kpiTiles(c)}
+    ${kpiTiles(c, contractsIn(S.bells, from, to))}
     <button class="prim noprint" style="margin-bottom:14px" onclick="window.print()">Als PDF speichern / drucken</button>
-    ${days.length ? `<div style="overflow-x:auto"><table class="print"><thead><tr><th>Tag</th>${STEP_NAMES.map(n => `<th>${n}</th>`).join('')}</tr></thead><tbody>
-      ${days.map(k => line(wd(k) + ' ' + deDate(k), countLevels(Object.values(m[k])))).join('')}${line('<b>Gesamt</b>', c)}</tbody></table></div>` : '<p class="muted">In diesem Zeitraum gibt es keine Einträge.</p>'}
+    ${days.length ? `<div style="overflow-x:auto"><table class="print"><thead><tr><th>Tag</th>${STEP_NAMES.map(n => `<th class="c">${n}</th>`).join('')}<th class="c">Verträge</th></tr></thead><tbody>
+      ${days.map(k => line(wd(k) + ' ' + deDate(k), countLevels(Object.values(m[k])), k, k)).join('')}${line('<b>Gesamt</b>', c, from, to)}</tbody></table></div>` : '<p class="muted">In diesem Zeitraum gibt es keine Einträge.</p>'}
     ${appts.length ? `<h2>Termine</h2><p class="sub">${x.made} vereinbart${x.done ? ' · ' + x.res.map(([r, n]) => `${n} ${RESULTS[r]} (${pct(n, x.done)})`).join(' · ') : ''}</p>
       <div style="overflow-x:auto"><table class="print"><thead><tr><th>Termin</th><th>Name</th><th>Adresse</th><th>vereinbart</th><th>Ergebnis</th></tr></thead><tbody>
       ${appts.map(({ b, a }) => `<tr><td>${apptWhen(a)}</td>${who(b)}<td>${deShort(ymd(a.made))}</td><td>${a.resolved ? RESULTS[a.result] + ' (' + deShort(ymd(a.resolved)) + ')' : 'noch offen'}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${wins.length ? `<h2>Abschlüsse</h2><div style="overflow-x:auto"><table class="print"><thead><tr><th>Tag</th><th>Name</th><th>Adresse</th><th>Produkte</th></tr></thead><tbody>
-      ${wins.map(({ b, v }) => `<tr><td>${deShort(ymd(v.ts))}</td>${who(b)}<td>${esc(b.products.join(' + '))}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+      ${wins.map(({ b, v }) => `<tr><td>${deShort(ymd(v.ts))}</td>${who(b)}<td>${esc(prodText(b))}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
 }
 // Was an Tag k an dieser Klingel war, und was später daraus wurde
 function dayRemarks(b, k, lv) {
   const rem = [];
   if (isHot(b) && b.hotNote) rem.push(b.hotNote);
   if (lv >= 0) rem.push(LEVELS[lv]);
-  if (b.products.length && lv === 4) rem.push(b.products.join(' + '));
+  if (b.products.length && lv === 4) rem.push(prodText(b));
   let told = false; // Ergebnis steht schon beim Termin
   [...(b.history || []), ...(b.followUp ? [b.followUp] : [])].forEach(a => {
     const made = ymd(a.made), res = a.resolved && ymd(a.resolved);
@@ -1060,8 +1126,10 @@ function rate(part, whole, word) {
 
 // ---------- Tagesliste zum Drucken / PDF ----------
 // Kennzahlen als Kacheln, stehen in jedem PDF ganz oben
-function kpiTiles(c) {
-  return `<div class="tiles">${c.map((n, i) => `<div class="t${i}"><b>${n}</b><span>${['Türen (WE)', 'angetroffen', 'reinge&shy;kommen', 'Beratungen', 'Abschlüsse'][i]}</span><small>${i ? pct(n, c[0]) : '&nbsp;'}</small></div>`).join('')}</div>`;
+function kpiTiles(c, contracts) {
+  const names = ['Türen (WE)', 'angetroffen', 'reingekommen', 'Beratungen', 'Abschlüsse'];
+  return `<div class="tiles">${c.map((n, i) => `<div class="t${i}"><b>${n}</b><span>${names[i]}</span><small>${i ? stepPct(c, i) : '&nbsp;'}</small><i>${i ? (i === 2 ? 'der Angetroffenen' : 'der WE') : '&nbsp;'}</i></div>`).join('')}
+    <div class="t4"><b>${contracts}</b><span>Verträge</span><small>${avg(contracts, c[4])}</small><i>pro Abschluss</i></div></div>`;
 }
 // Stand einer Klingel an Tag k: Text und Farbe
 function dayState(b, k, lv) {
@@ -1113,7 +1181,7 @@ function viewPrint(k) {
     <a class="back noprint" href="#/stat">‹ Statistik</a>
     <div class="phead"><h1>Tages-Laufliste</h1><b>${wd(k)}, ${deDate(k)}</b></div>
     <p class="sub">${esc(orte.join(', '))}${groups.length ? ` · ${groups.length} ${groups.length === 1 ? 'Straße' : 'Straßen'}` : ''}${times.length ? ` · ${hm(times[0])} bis ${hm(times[times.length - 1])} Uhr` : ''}</p>
-    ${kpiTiles(c)}
+    ${kpiTiles(c, contractsIn(S.bells, k, k))}
     ${countPills(count)}
     <button class="prim noprint" onclick="window.print()">Als PDF speichern / drucken</button>
     <p class="muted noprint">Im Druckfenster „Als PDF sichern“ bzw. „Teilen“ wählen.</p>
@@ -1131,9 +1199,13 @@ function mergeUnits(bells) {
     const s = street(b.streetId), key = [ortOf(s), s.strasse, b.nr, b.name].map(x => norm(x).trim()).join('|');
     const days = new Set(b.visits.map(v => ymd(v.ts)));
     const hit = (byKey[key] = byKey[key] || []).find(u => !u.visits.some(v => days.has(ymd(v.ts))));
-    if (!hit) { const u = { ...b, visits: [...b.visits], history: [...(b.history || [])] }; byKey[key].push(u); units.push(u); return; }
+    if (!hit) { const u = { ...b, parts: [b], visits: [...b.visits], history: [...(b.history || [])] }; byKey[key].push(u); units.push(u); return; }
     const end = x => Math.max(0, ...x.visits.map(v => v.ts)), newer = end(b) >= end(hit) ? b : hit, older = newer === b ? hit : b;
+    const qty = {};
+    hit.parts.push(b);
+    hit.parts.forEach(x => x.products.forEach(p => qty[p] = (qty[p] || 0) + qtyOf(x, p)));
     Object.assign(hit, {
+      qty,
       visits: [...hit.visits, ...b.visits].sort((x, y) => x.ts - y.ts), history: [...hit.history, ...(b.history || [])].sort((x, y) => x.resolved - y.resolved),
       followUp: newer.followUp || older.followUp, outcome: newer.outcome || (newer.followUp ? null : older.outcome), outcomeTs: newer.outcome ? newer.outcomeTs : older.outcomeTs,
       products: [...new Set([...hit.products, ...b.products])], note: [...new Set([hit.note, b.note].filter(Boolean))].join(' · '),
@@ -1161,7 +1233,7 @@ function areaReport(streets, from, to) {
     const rem = [];
     if (b.hot && b.hotNote) rem.push(b.hotNote);
     if (lv > 1 && st !== LEVELS[lv]) rem.push(LEVELS[lv]);
-    if (lv === 4 && b.products.length) rem.push(b.products.join(' + '));
+    if (lv === 4 && b.products.length) rem.push(prodText(b));
     if (b.note) rem.push(b.note);
     return { b, s: street(b.streetId), vs, lv, st, cls, rem };
   }).filter(Boolean);
@@ -1183,8 +1255,9 @@ function viewArea() {
   units.forEach(x => { const key = x.cls === 'p-bl' ? 'Termin / Wiedervorlage' : x.st; (count[key] = count[key] || { n: 0, cls: x.cls }).n++; });
   const groups = Object.values(units.reduce((g, x) => { const k = norm(x.s.strasse); (g[k] = g[k] || []).push(x); return g; }, {})).sort((a, b) => natSort(a[0].s.strasse, b[0].s.strasse));
   groups.forEach(g => g.sort((x, y) => natSort(x.b.nr, y.b.nr)));
-  const cells = n => `<td class="c">${n[0]}</td>${[1, 2, 3, 4].map(i => `<td class="c">${n[i]} <small>(${pct(n[i], n[0])})</small></td>`).join('')}`;
-  const head = first => `<thead><tr><th>${first}</th><th class="c">WE</th>${STEP_NAMES.slice(1).map(n => `<th class="c">${n}</th>`).join('')}</tr></thead>`;
+  const deals = (list, a = from, z = to) => contractsIn(list.flatMap(x => x.b.parts), a, z);
+  const cells = (n, vt) => `<td class="c">${n[0]}</td>${[1, 2, 3, 4].map(i => `<td class="c">${n[i]} <small>(${stepPct(n, i)})</small></td>`).join('')}<td class="c">${vt}</td>`;
+  const head = first => `<thead><tr><th>${first}</th><th class="c">WE</th>${STEP_NAMES.slice(1).map(n => `<th class="c">${n}</th>`).join('')}<th class="c">Verträge</th></tr></thead>`;
   const perDay = {};
   units.forEach(x => x.vs.forEach(v => { const k = ymd(v.ts), d = perDay[k] = perDay[k] || new Map(); d.set(x.b.id, Math.max(d.get(x.b.id) ?? 0, v.level)); }));
   const dayKeys = Object.keys(perDay).sort();
@@ -1200,10 +1273,10 @@ function viewArea() {
       <button class="prim" style="margin-top:10px" onclick="window.print()">Als PDF speichern / drucken</button></div>
     <div class="phead"><h1>Gebiet ${esc(R.ort)}</h1><b>${from === to ? deDate(from) : deDate(from) + ' bis ' + deDate(to)}</b></div>
     ${units.length ? `<p class="sub">${units.length} ${units.length === 1 ? 'Wohneinheit' : 'Wohneinheiten'} · ${rings}-mal geklingelt · ${groups.length} ${groups.length === 1 ? 'Straße' : 'Straßen'} · ${dayKeys.length} ${dayKeys.length === 1 ? 'Tag' : 'Tage'} · ${appts} ${appts === 1 ? 'Termin' : 'Termine'} vereinbart</p>
-    ${kpiTiles(c)}${countPills(count)}
+    ${kpiTiles(c, deals(units))}${countPills(count)}
     ${topList(units.filter(x => isHot(x.b) || ['p-bl', 'p-ok'].includes(x.cls)))}
-    <h2>Nach Straße</h2><div class="tbl"><table class="print sum">${head('Straße')}<tbody>${groups.map(g => `<tr><td>${esc(g[0].s.strasse)}</td>${cells(countLevels(g.map(x => x.lv)))}</tr>`).join('')}<tr class="total"><td>Gesamt</td>${cells(c)}</tr></tbody></table></div>
-    ${dayKeys.length > 1 ? `<h2>Nach Tag</h2><div class="tbl"><table class="print sum">${head('Tag')}<tbody>${dayKeys.map(k => `<tr><td>${wd(k)} ${deDate(k)}</td>${cells(countLevels([...perDay[k].values()]))}</tr>`).join('')}</tbody></table></div>
+    <h2>Nach Straße</h2><div class="tbl"><table class="print sum">${head('Straße')}<tbody>${groups.map(g => `<tr><td>${esc(g[0].s.strasse)}</td>${cells(countLevels(g.map(x => x.lv)), deals(g))}</tr>`).join('')}<tr class="total"><td>Gesamt</td>${cells(c, deals(units))}</tr></tbody></table></div>
+    ${dayKeys.length > 1 ? `<h2>Nach Tag</h2><div class="tbl"><table class="print sum">${head('Tag')}<tbody>${dayKeys.map(k => `<tr><td>${wd(k)} ${deDate(k)}</td>${cells(countLevels([...perDay[k].values()]), deals(units, k, k))}</tr>`).join('')}</tbody></table></div>
       <p class="muted">Wer an mehreren Tagen besucht wurde, steht hier bei jedem Tag. In der Gesamtauswertung zählt jede Wohneinheit nur einmal.</p>` : ''}
     ${R.list ? groups.map(g => streetTable(g[0].s.strasse, `${g.length} WE · ${g.filter(x => x.lv >= 1).length} angetroffen`, g, 'Besuche', x => (x.vs.length > 1 ? x.vs.length + '×, ' : '') + deShort(ymd(Math.max(...x.vs.map(v => v.ts)))))).join('') : ''}` : '<p class="muted">In diesem Zeitraum gibt es hier keine Einträge.</p>'}`;
   const redo = () => { const y = scrollY; viewArea(); window.scrollTo(0, y); };
@@ -1255,7 +1328,7 @@ function viewSettings() {
       <p>✓ <b>Termin abhaken</b>: Abschluss, kein Abschluss oder nicht stattgefunden. Das steht dann in Statistik und PDF.</p>
       <p style="margin-bottom:0">📅 Termine und Wiedervorlagen tauchen am Tag selbst oben unter „Heute fällig“ auf.</p>
     </div>
-    <p class="muted" style="text-align:center">Laufliste · Version 6</p>`;
+    <p class="muted" style="text-align:center">Laufliste · Version 6.1</p>`;
   document.querySelectorAll('[data-theme-set]').forEach(x => x.onclick = () => { g.theme = x.dataset.themeSet; save(); applyTheme(); viewSettings(); });
   document.querySelectorAll('[data-soon]').forEach(x => x.onclick = () => { g.soonDays = +x.dataset.soon; save(); viewSettings(); });
   document.querySelectorAll('[data-copy]').forEach(x => x.onclick = () => download(localStorage.getItem(x.dataset.copy), x.dataset.copy + '.json'));
