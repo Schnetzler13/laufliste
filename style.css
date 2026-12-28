@@ -1,5 +1,5 @@
-:root{--bg:#f4f4f2;--card:#fff;--tx:#1d1d1b;--tx2:#6b6b66;--bd:#e2e1dc;--ac:#d4342c;--acbg:#fdecea;--ok:#2f7d32;--okbg:#e7f3e5;--wa:#8a5a00;--wabg:#fff3d6;--bl:#1f5fa8;--blbg:#e6effa;--li:#6a2fa8;--libg:#f1e8fb;--wabd:#f0d9a0;--acbd:#f3c2be;--blbd:#bcd3ee;--in:#fff;--hot:#c2410c;--hotbg:#fff0e6;--neu:#0b6e69;--neubg:#dcf3f1;--best:#9a1f63;--bestbg:#fbe6f1;--f0:#efeeea;--f1:#e6e4de;--f2:#dcdad2;--f3:#f6d5d2;--f3t:#8f1f19;--r:12px;color-scheme:light}
-:root[data-theme=dark]{--bg:#141413;--card:#1f1f1d;--tx:#f1f0ec;--tx2:#a9a8a1;--bd:#3a3a37;--ac:#d9453c;--acbg:#43201d;--ok:#7fce83;--okbg:#1d3520;--wa:#f0c05c;--wabg:#3a2f14;--bl:#8dbcf2;--blbg:#1b2f47;--li:#cfa8f5;--libg:#36234c;--wabd:#5f4d20;--acbd:#6d332e;--blbd:#2f4d70;--in:#2a2a27;--hotbg:#3d2313;--neu:#6fd6cf;--neubg:#12383a;--best:#f29ac6;--bestbg:#451c33;--f0:#33332f;--f1:#3c3c37;--f2:#474741;--f3:#5c2c28;--f3t:#ffd2ce;color-scheme:dark}
+:root{--bg:#f4f4f2;--card:#fff;--tx:#1d1d1b;--tx2:#6b6b66;--bd:#e2e1dc;--ac:#bf2a23;--acbg:#fdecea;--ok:#28702b;--okbg:#e7f3e5;--wa:#8a5a00;--wabg:#fff3d6;--bl:#1f5fa8;--blbg:#e6effa;--li:#6a2fa8;--libg:#f1e8fb;--wabd:#f0d9a0;--acbd:#f3c2be;--blbd:#bcd3ee;--in:#fff;--hot:#c2410c;--hotbg:#fff0e6;--neu:#0b6e69;--neubg:#dcf3f1;--best:#9a1f63;--bestbg:#fbe6f1;--f0:#efeeea;--f1:#e6e4de;--f2:#dcdad2;--f3:#f6d5d2;--f3t:#8f1f19;--r:12px;color-scheme:light}
+:root[data-theme=dark]{--bg:#141413;--card:#1f1f1d;--tx:#f1f0ec;--tx2:#a9a8a1;--bd:#3a3a37;--ac:#cf3b32;--acbg:#43201d;--ok:#7fce83;--okbg:#1d3520;--wa:#f0c05c;--wabg:#3a2f14;--bl:#8dbcf2;--blbg:#1b2f47;--li:#cfa8f5;--libg:#36234c;--wabd:#5f4d20;--acbd:#6d332e;--blbd:#2f4d70;--in:#2a2a27;--hotbg:#3d2313;--neu:#6fd6cf;--neubg:#12383a;--best:#f29ac6;--bestbg:#451c33;--f0:#33332f;--f1:#3c3c37;--f2:#474741;--f3:#5c2c28;--f3t:#ffd2ce;color-scheme:dark}
 :root[data-theme=dark] .p-ac,:root[data-theme=dark] .b-kein,:root[data-theme=dark] .outs button.on,:root[data-theme=dark] #nav a.on,:root[data-theme=dark] .err{color:#ff9a92}
 :root[data-theme=dark] .steps button.on.win{background:#2f7d32;border-color:#2f7d32;color:#fff}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -62,7 +62,7 @@ label{font-size:14px;color:var(--tx2);display:block;margin:10px 0 4px}
 #nav a span{display:block;font-size:20px;line-height:1.2}
 #nav a.on{color:var(--ac)}
 table.print td.c{text-align:center}
-@media print{:root,:root[data-theme=dark]{--bg:#f4f4f2;--card:#fff;--tx:#1d1d1b;--tx2:#6b6b66;--bd:#e2e1dc;--ac:#d4342c;--acbg:#fdecea;--ok:#2f7d32;--okbg:#e7f3e5;--wa:#8a5a00;--wabg:#fff3d6;--bl:#1f5fa8;--blbg:#e6effa;--li:#6a2fa8;--libg:#f1e8fb;--wabd:#f0d9a0;--acbd:#f3c2be;--blbd:#bcd3ee;--in:#fff;--hot:#c2410c;--hotbg:#fff0e6;--neu:#0b6e69;--neubg:#dcf3f1;--best:#9a1f63;--bestbg:#fbe6f1;--f0:#efeeea;--f1:#e6e4de;--f2:#dcdad2;--f3:#f6d5d2;--f3t:#8f1f19;color-scheme:light}:root[data-theme=dark] .p-ac{color:var(--ac)}#nav,.noprint,.toast{display:none!important}body,main{background:#fff;padding:0;max-width:none}}
+@media print{:root,:root[data-theme=dark]{--bg:#f4f4f2;--card:#fff;--tx:#1d1d1b;--tx2:#6b6b66;--bd:#e2e1dc;--ac:#bf2a23;--acbg:#fdecea;--ok:#28702b;--okbg:#e7f3e5;--wa:#8a5a00;--wabg:#fff3d6;--bl:#1f5fa8;--blbg:#e6effa;--li:#6a2fa8;--libg:#f1e8fb;--wabd:#f0d9a0;--acbd:#f3c2be;--blbd:#bcd3ee;--in:#fff;--hot:#c2410c;--hotbg:#fff0e6;--neu:#0b6e69;--neubg:#dcf3f1;--best:#9a1f63;--bestbg:#fbe6f1;--f0:#efeeea;--f1:#e6e4de;--f2:#dcdad2;--f3:#f6d5d2;--f3t:#8f1f19;color-scheme:light}:root[data-theme=dark] .p-ac{color:var(--ac)}#nav,.noprint,.toast{display:none!important}body,main{background:#fff;padding:0;max-width:none}}
 .p-dk{background:#3a3a37;color:#fff}
 .house .bells{padding:0 12px 2px;border-top:1px solid var(--bd)}
 .house .bd{border-top:0;padding-top:0}
@@ -188,3 +188,9 @@ tr,.tiles,.top li{break-inside:avoid}thead{display:table-header-group}h1,h2,thea
 .deal.sub{margin:0 0 0 14px;font-size:16px}
 .deal.sub:not(.on){color:var(--tx)}
 .modal .prim[data-ok]{position:sticky;bottom:0;box-shadow:0 0 0 8px var(--card),0 18px 0 8px var(--card)}
+.osm{text-align:center;font-size:12px;margin:12px 0 0}
+.osm a,.legal a{color:inherit;text-decoration:underline}
+.legal h2{color:var(--tx);font-size:16px;margin:18px 0 4px}.legal h2:first-child{margin-top:0}.legal p{margin:0 0 8px}
+.del{color:var(--ac)}:root[data-theme=dark] .del{color:#ff9a92}
+body{overflow-wrap:anywhere}table.print{overflow-wrap:break-word}
+:focus-visible{outline:2px solid var(--bl);outline-offset:2px}
