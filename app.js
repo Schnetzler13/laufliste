@@ -11,6 +11,8 @@ const VARIANTS = {
   FamilyCard: ['FamilyCard S', 'FamilyCard M', 'FamilyCard L', 'FamilyCard XL'],
   Upsell: ['Upsell unter 5 €', 'Upsell 5 bis 9,99 €', 'Upsell 10 bis 14,99 €', 'Upsell ab 15 €']
 };
+const BACKUP_DAYS = 7, SNOOZE_DAYS = 2; // Erinnerung an die Sicherung
+const OSM_NOTE = '<p class="muted osm noprint">Adressdaten: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-Mitwirkende (ODbL)</p>';
 const OUTCOMES = { kein: 'Kein Interesse', nie: 'Nicht mehr klingeln', termin: 'Termin', wv: 'Wiedervorlage' };
 
 // Was aus einem Termin geworden ist (steht in b.history, bleibt für Statistik und PDF erhalten)
@@ -18,6 +20,8 @@ const RESULTS = { abschluss: 'Abschluss', kein: 'kein Abschluss', ausgefallen: '
 const RES_CLS = { abschluss: 'p-ok', kein: 'p-ac', ausgefallen: 'p-wa', wv: 'p-bl', erledigt: 'p-li' };
 const KTYP = { neu: 'Neukunde', bestand: 'Bestandskunde' };
 // Kopien der Daten, die die App selbst anlegt (als Datei speicherbar unter „Mehr“)
+// Angaben für Impressum und Datenschutz. Alles in eckigen Klammern muss vor dem Veröffentlichen ersetzt werden.
+const OPERATOR = { name: '[NAME EINTRAGEN]', address: '[STRASSE, PLZ UND ORT EINTRAGEN]', mail: '[E-MAIL EINTRAGEN]' };
 const COPY_V5 = 'laufliste-kopie-vor-v6', COPY_IMPORT = 'laufliste-kopie-vor-laden', COPY_BAD = 'laufliste-kopie-unlesbar';
 
 let S = load();
@@ -252,6 +256,9 @@ function render() {
   else if (p === 'stat') { tab = 'stat'; viewStats(); }
   else if (p === 'druck') { tab = 'stat'; viewPrint(a || today()); }
   else if (p === 'einst') { tab = 'einst'; viewSettings(); }
+  else if (p === 'alt') { tab = 'einst'; viewOld(); }
+  else if (p === 'impressum') { tab = 'einst'; viewImprint(); }
+  else if (p === 'datenschutz') { tab = 'einst'; viewPrivacy(); }
   else viewStart();
   document.querySelectorAll('#nav a').forEach(x => x.classList.toggle('on', x.dataset.tab === tab));
   window.scrollTo(0, ui.keepScroll || 0);
@@ -286,6 +293,8 @@ function viewStart() {
     <button class="prim" id="here">📍 Hier starten</button>
     <p id="hereMsg" class="muted" style="margin:6px 2px 0"></p>
     <button class="full searchbtn" data-go="#/suche">🔍 Name oder Adresse suchen</button>
+    ${backupDue() ? `<div class="card" id="bkCard" style="margin-top:10px"><b>Sicherung speichern?</b><p class="muted" style="margin:4px 0 8px">${S.settings.lastBackup ? 'Die letzte ist vom ' + deDate(ymd(S.settings.lastBackup)) + '.' : 'Du hast noch keine gespeichert.'} Geht das Handy verloren, sind sonst alle Daten weg.</p>
+      <div class="grid2"><button id="bkNow">Jetzt speichern</button><button id="bkLater">Später</button></div></div>` : ''}
     ${due.length ? `<h2>Heute fällig</h2><div class="card due">${due.map(fuRow).join('')}</div>` : ''}
     ${soon.length ? `<h2>Demnächst</h2><div class="card">${near.slice(0, 5).map(fuRow).join('')}
       <div class="row" data-go="#/liste"><span class="muted">${near.length ? `Alle ${soon.length + due.length} Termine ansehen` : `Nichts in den nächsten ${S.settings.soonDays || 7} Tagen`}${later ? ` · ${later} später` : ''}</span><span class="pill">›</span></div></div>` : ''}
@@ -308,7 +317,12 @@ function viewStart() {
       <label>Ort</label><input id="mOrt" placeholder="Karlsruhe" autocomplete="off">
       <button class="full enter" id="mGo" style="margin-top:10px">Hausnummern laden</button>
       <p id="mMsg" class="muted"></p>
-    </details>`;
+    </details>${OSM_NOTE}
+    <p class="muted osm"><a href="#/impressum">Impressum</a> · <a href="#/datenschutz">Datenschutz</a></p>`;
+  if ($('#bkCard')) {
+    $('#bkNow').onclick = () => { saveBackup(); viewStart(); };
+    $('#bkLater').onclick = () => { S.settings.backupSnooze = Date.now() + SNOOZE_DAYS * 864e5; save(); viewStart(); };
+  }
   $('#here').onclick = startHere;
   $('#mGo').onclick = startManual;
   document.querySelectorAll('[data-ort]').forEach(h => h.onclick = () => {
@@ -373,7 +387,7 @@ async function openOrCreate(strasse, ort, plz, lat, lon, msg) {
   if (!houses.length) toast('Keine Hausnummern gefunden. Unten z. B. 1-40 eintragen.');
   go('#/s/' + s.id);
 }
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 async function fetchHouses(strasse, plz, lat, lon) {
   const name = strasse.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   const q = `[out:json][timeout:20];nwr["addr:street"="${name}"]["addr:housenumber"](around:2000,${lat},${lon});out tags;`;
@@ -442,7 +456,7 @@ function viewStreet(id) {
     <div class="grid2" style="margin-top:6px">
       <button id="reload">Nummern neu laden</button>
       <button id="delStreet" style="color:var(--ac)">Straße löschen</button>
-    </div>`;
+    </div>${OSM_NOTE}`;
   document.querySelectorAll('[data-side]').forEach(b => b.onclick = () => { ui.side = b.dataset.side; viewStreet(id); });
   if ($('#foldAll')) $('#foldAll').onclick = () => {
     const close = list.some(n => ui.open[id + '|' + n]);
@@ -1312,14 +1326,20 @@ function viewSettings() {
     </div>
     <h2>Sicherung</h2>
     <div class="card">
-      <p class="muted" style="margin-top:0">Deine Daten liegen nur auf diesem Handy. Speicher ab und zu eine Sicherung, falls das Handy verloren geht.</p>
+      <p class="muted" style="margin-top:0">Deine Daten liegen nur auf diesem Handy. Speicher ab und zu eine Sicherung, falls das Handy verloren geht. In der Datei stehen Namen und Adressen lesbar, bewahr sie sicher auf.${g.lastBackup ? ' Letzte Sicherung: ' + deDate(ymd(g.lastBackup)) + '.' : ''}</p>
       <div class="grid2"><button id="exp">Sicherung speichern</button><button id="imp">Sicherung laden</button></div>
-      ${copies.map(([k, l]) => `<button class="full" data-copy="${esc(k)}" style="margin-top:8px">${l} als Datei speichern</button>`).join('')}
+      ${copies.map(([k, l]) => `<button class="full" data-copy="${esc(k)}" style="margin-top:8px">${l} als Datei speichern</button><button class="full" data-copy-del="${esc(k)}" style="margin-top:4px;color:var(--ac)">${l} löschen</button>`).join('')}
       <input type="file" id="impFile" accept="application/json,.json" style="display:none">
+    </div>
+    <h2>Datenschutz</h2>
+    <div class="card">
+      <div class="row" data-go="#/alt"><div class="l"><div class="t">Alte Einträge löschen</div></div><span class="pill">›</span></div>
+      <div class="row" data-go="#/datenschutz"><div class="l"><div class="t">Datenschutzerklärung</div></div><span class="pill">›</span></div>
+      <div class="row" data-go="#/impressum"><div class="l"><div class="t">Impressum</div></div><span class="pill">›</span></div>
     </div>
     <h2>So funktioniert's</h2>
     <div class="card muted">
-      <p style="margin-top:0">📍 <b>Hier starten</b> erkennt die Straße und lädt die Hausnummern aus OpenStreetMap. Dafür geht nur dein Standort raus, keine Namen.</p>
+      <p style="margin-top:0">📍 <b>Hier starten</b> erkennt die Straße und lädt die Hausnummern aus OpenStreetMap. Dafür gehen dein Standort und die Straße an OpenStreetMap-Dienste, keine Namen.</p>
       <p>🔔 Pro Haus <b>+ Klingel</b>, Namen eintippen oder einsprechen, dann antippen, wie weit du gekommen bist. In der Straße steht jedes Haus in einer Zeile mit dem Stand, antippen klappt es auf. Oben eine Nummer eingeben springt direkt hin oder legt sie neu an.</p>
       <p>📄 <b>Gebiets-PDF</b> (Statistik): Gebiet und Zeitraum wählen, jede Wohneinheit zählt nur einmal.</p>
       <p>🚪 <b>Tür-Modus</b> (in der Straße): Nummer für Nummer, ein Tipp pro Tür, springt selbst weiter. Vertippt? „Rückgängig“ antippen.</p>
@@ -1328,7 +1348,8 @@ function viewSettings() {
       <p>✓ <b>Termin abhaken</b>: Abschluss, kein Abschluss oder nicht stattgefunden. Das steht dann in Statistik und PDF.</p>
       <p style="margin-bottom:0">📅 Termine und Wiedervorlagen tauchen am Tag selbst oben unter „Heute fällig“ auf.</p>
     </div>
-    <p class="muted" style="text-align:center">Laufliste · Version 6.1</p>`;
+    <p class="muted" style="text-align:center">Laufliste · Version 6.2</p>`;
+  bindGo();
   document.querySelectorAll('[data-theme-set]').forEach(x => x.onclick = () => { g.theme = x.dataset.themeSet; save(); applyTheme(); viewSettings(); });
   document.querySelectorAll('[data-soon]').forEach(x => x.onclick = () => { g.soonDays = +x.dataset.soon; save(); viewSettings(); });
   document.querySelectorAll('[data-copy]').forEach(x => x.onclick = () => download(localStorage.getItem(x.dataset.copy), x.dataset.copy + '.json'));
@@ -1341,7 +1362,11 @@ function viewSettings() {
   gcalPreload();
   $('#goalsOn').onchange = e => { g.goalsOn = e.target.checked; save(); viewSettings(); };
   document.querySelectorAll('[data-goal]').forEach(i => i.onchange = () => { g.goals[+i.dataset.goal] = Math.max(0, +i.value || 0); save(); });
-  $('#exp').onclick = () => download(JSON.stringify(S), 'laufliste-sicherung-' + today() + '.json');
+  $('#exp').onclick = () => { saveBackup(); viewSettings(); };
+  document.querySelectorAll('[data-copy-del]').forEach(x => x.onclick = async () => {
+    if (!await askSure('Sicher, dass Sie diese Kopie löschen wollen?', 'Deine aktuellen Einträge bleiben, wie sie sind. Nur die alte Kopie wird endgültig gelöscht.', 'Ja, Kopie löschen')) return;
+    localStorage.removeItem(x.dataset.copyDel); toast('Kopie gelöscht'); viewSettings();
+  });
   $('#imp').onclick = () => $('#impFile').click();
   $('#impFile').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
@@ -1354,6 +1379,88 @@ function viewSettings() {
     } catch (err) { toast('Das ist keine Laufliste-Sicherung.'); }
   };
 }
+// ---------- Sicherung ----------
+// Erst erinnern, wenn die ältesten Einträge schon so alt sind, dass sich eine Sicherung lohnt
+function backupDue() {
+  if (!S.bells.length) return false;
+  const since = S.settings.lastBackup || Math.min(...S.bells.map(b => b.created || (b.visits[0] || {}).ts || 0));
+  return Date.now() - since > BACKUP_DAYS * 864e5 && Date.now() > (S.settings.backupSnooze || 0);
+}
+function saveBackup() {
+  S.settings.lastBackup = Date.now(); save();
+  download(JSON.stringify(S), 'laufliste-sicherung-' + today() + '.json');
+}
+
+// ---------- Alte Einträge löschen: nur auf Knopfdruck und nach Rückfrage ----------
+// Letztes Datum, an dem bei der Klingel etwas passiert ist oder noch ansteht
+function lastActivity(b) {
+  return Math.max(b.created || 0, b.outcomeTs || 0, ...b.visits.map(v => v.ts), ...(b.history || []).map(a => a.resolved || 0),
+    b.followUp ? new Date(b.followUp.date + 'T23:59').getTime() || Infinity : 0);
+}
+// „Nicht mehr klingeln“ bleibt immer stehen, sonst klingelt man dort aus Versehen wieder
+function oldBells(months, withDeals) {
+  const lim = new Date(); lim.setMonth(lim.getMonth() - months);
+  return S.bells.filter(b => b.outcome !== 'nie' && lastActivity(b) < lim.getTime() && (withDeals || bellKind(b) !== 'abschluss'));
+}
+function viewOld() {
+  const months = ui.oldMonths || 12, deals = !!ui.oldDeals, list = oldBells(months, deals), n = list.length;
+  const what = `${n} ${n === 1 ? 'Eintrag' : 'Einträge'}`;
+  $('#app').innerHTML = `
+    <a class="back" href="#/einst">‹ Mehr</a>
+    <h1>Alte Einträge löschen</h1>
+    <p class="muted">Namen und Bemerkungen nur so lange aufheben, wie du sie brauchst. Von selbst löscht die App nichts.</p>
+    <h2>Nichts passiert seit</h2>
+    <div class="seg">${[3, 6, 12, 24].map(m => `<button data-months="${m}" class="${m === months ? 'on' : ''}">${m} Mon.</button>`).join('')}</div>
+    <label class="chk"><input type="checkbox" id="oldDeals" ${deals ? 'checked' : ''}> Auch Kunden mit Abschluss löschen</label>
+    <div class="card"><b>${what} gefunden</b>
+      ${list.slice(0, 50).map(b => { const s = street(b.streetId) || {}; return `<div class="row" style="cursor:default"><div class="l"><div class="t">${esc(b.name)}</div><div class="s">${esc(s.strasse)} ${esc(b.nr)} · zuletzt ${deDate(ymd(lastActivity(b)))}</div></div></div>`; }).join('')}
+      ${n > 50 ? `<p class="muted">Und ${n - 50} weitere.</p>` : ''}</div>
+    <p class="muted">Einträge mit „Nicht mehr klingeln“ und mit künftigen Terminen bleiben stehen. Gelöschte Einträge fehlen auch in Statistik und PDF. Termine im Google Kalender, gespeicherte Sicherungen und die Kopien unter „Mehr“ löschst du getrennt.</p>
+    ${n ? `<button class="full" id="oldSave">Vorher Sicherung speichern</button>
+    <button class="full danger" id="oldGo" style="margin-top:8px">${what} löschen</button>` : ''}`;
+  document.querySelectorAll('[data-months]').forEach(x => x.onclick = () => { ui.oldMonths = +x.dataset.months; viewOld(); });
+  $('#oldDeals').onchange = e => { ui.oldDeals = e.target.checked; viewOld(); };
+  if (!n) return;
+  $('#oldSave').onclick = saveBackup;
+  $('#oldGo').onclick = async () => {
+    if (!await askSure(`Sicher, dass Sie ${what} löschen wollen?`, 'Name, Besuche, Bemerkungen und Verträge dazu werden endgültig gelöscht. Das geht nicht rückgängig.', `Ja, ${what} löschen`)) return;
+    const ids = new Set(list.map(b => b.id));
+    S.bells = S.bells.filter(b => !ids.has(b.id)); save(); toast(what + ' gelöscht'); viewOld();
+  };
+}
+
+// ---------- Impressum und Datenschutz ----------
+const op = k => /^\[/.test(OPERATOR[k]) ? `<mark>${esc(OPERATOR[k])}</mark>` : esc(OPERATOR[k]);
+const operator = () => `<p>${op('name')}<br>${op('address')}<br>E-Mail: ${op('mail')}</p>`;
+function viewImprint() {
+  $('#app').innerHTML = `
+    <a class="back" href="#/einst">‹ Mehr</a><h1>Impressum</h1>
+    <div class="card legal"><p><b>Angaben nach § 5 DDG</b></p>${operator()}</div>`;
+}
+function viewPrivacy() {
+  $('#app').innerHTML = `
+    <a class="back" href="#/einst">‹ Mehr</a><h1>Datenschutzerklärung</h1>
+    <div class="card legal">
+      <h3>Verantwortlich für diese App</h3>${operator()}
+      <h3>Deine Einträge</h3>
+      <p>Namen, Adressen, Besuche, Bemerkungen, Termine und Verträge, die du einträgst, liegen nur im Speicher deines Browsers auf diesem Gerät. Der Betreiber der App bekommt sie nicht und kann sie nicht sehen. Es gibt kein Konto, keine Werbung und keine Auswertung deines Verhaltens. Der Speicher ist nötig, damit die App funktioniert (§ 25 Abs. 2 Nr. 2 TDDDG).</p>
+      <p>Für die Daten der Personen, die du einträgst, bist du oder deine Firma verantwortlich. Trag nur ein, was du für die Arbeit brauchst, und klär mit deiner Firma, ob du die App dafür nutzen darfst.</p>
+      <h3>Aufruf der App</h3>
+      <p>Die App liegt bei GitHub Pages (GitHub, USA). Beim Aufruf verarbeitet GitHub deine IP-Adresse und speichert sie aus Sicherheitsgründen. Rechtsgrundlage ist das berechtigte Interesse an einer sicheren und erreichbaren App (Art. 6 Abs. 1 lit. f DSGVO). Mehr dazu in der <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" target="_blank" rel="noopener">Datenschutzerklärung von GitHub</a>.</p>
+      <h3>Straße und Hausnummern laden</h3>
+      <p>Tippst du auf „Hier starten“, fragt dein Handy, ob die App den Standort nutzen darf. Dein Standort geht dann an Nominatim (OpenStreetMap Foundation). Suchst du von Hand, gehen Straße und Ort dorthin. Für die Hausnummern gehen Straße und Position der Straße an overpass-api.de oder, wenn der Dienst ausfällt, an overpass.private.coffee. Die Dienste sehen dabei deine IP-Adresse. Namen und Bemerkungen gehen nicht mit. Rechtsgrundlage ist Art. 6 Abs. 1 lit. b DSGVO, weil du die Funktion selbst startest. Mehr dazu in der <a href="https://osmfoundation.org/wiki/Privacy_Policy" target="_blank" rel="noopener">Datenschutzerklärung der OpenStreetMap Foundation</a>.</p>
+      <h3>Google Kalender</h3>
+      <p>Nur wenn du einen Termin einträgst, gehen Name, Adresse, Zeit und Bemerkung an deinen Google Kalender. Hast du eine Client-ID gespeichert, lädt die App dafür ein Anmeldeskript von Google, sobald du eine Klingel oder „Mehr“ öffnest. Es gilt die <a href="https://policies.google.com/privacy?hl=de" target="_blank" rel="noopener">Datenschutzerklärung von Google</a>.</p>
+      <h3>Spracheingabe</h3>
+      <p>Tippst du auf das Mikrofon, wandelt dein Browser die Sprache in Text um. Je nach Browser geht die Aufnahme dafür an dessen Anbieter, zum Beispiel Google oder Apple. Willst du das nicht, tipp den Text ein.</p>
+      <h3>Löschen</h3>
+      <p>Einzelne Klingeln löschst du in der Klingel selbst, ältere gesammelt unter <a href="#/alt">Alte Einträge löschen</a>. Löschst du die Website-Daten im Browser, ist alles weg.</p>
+      <h3>Deine Rechte</h3>
+      <p>Du kannst Auskunft, Berichtigung, Löschung, Einschränkung und Übertragung deiner Daten verlangen und einer Verarbeitung aus berechtigtem Interesse widersprechen. Du kannst dich auch bei einer Datenschutzbehörde beschweren.</p>
+      <p class="muted">Stand: Dezember 2026</p>
+    </div>`;
+}
+
 function download(txt, name) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' }));

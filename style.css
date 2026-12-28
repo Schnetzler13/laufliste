@@ -188,3 +188,7 @@ tr,.tiles,.top li{break-inside:avoid}thead{display:table-header-group}h1,h2,thea
 .deal.sub{margin:0 0 0 14px;font-size:16px}
 .deal.sub:not(.on){color:var(--tx)}
 .modal .prim[data-ok]{position:sticky;bottom:0;box-shadow:0 0 0 8px var(--card),0 18px 0 8px var(--card)}
+.osm{text-align:center;font-size:12px;margin:12px 0 0}
+.osm a,.legal a{color:inherit;text-decoration:underline}
+.legal h3{font-size:16px;margin:18px 0 4px}.legal h3:first-child{margin-top:0}.legal p{margin:0 0 8px}
+.legal mark{background:var(--wabg);color:var(--wa);font-weight:600}
