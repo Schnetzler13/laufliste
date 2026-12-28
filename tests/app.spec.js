@@ -189,3 +189,12 @@ for (const theme of ['hell', 'dunkel']) test('Barrierefreiheit und schmale Bilds
     await page.setViewportSize({ width: 412, height: 839 });
   }
 });
+
+test('Impressum und Datenschutz nennen Name, Anschrift und E-Mail', async ({ page }) => {
+  for (const h of ['#/impressum', '#/datenschutz']) {
+    await open(page, data([]), h);
+    await expect(page.locator('.legal')).toContainText(/\d{5} \S+/);
+    await expect(page.locator('.legal a[href^="mailto:"]')).toHaveCount(1);
+    await expect(page.locator('.legal')).not.toContainText('EINTRAGEN');
+  }
+});

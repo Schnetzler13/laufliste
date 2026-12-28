@@ -10,7 +10,7 @@ Alte Einträge löscht die App nie von selbst, nur unter „Mehr“ → „Alte 
 
 ## Vor dem Veröffentlichen
 
-In `app.js` stehen unter `OPERATOR` Name, Anschrift und E-Mail für Impressum und Datenschutzerklärung. Alles in eckigen Klammern muss ersetzt sein.
+In `app.js` stehen unter `OPERATOR` Name, Anschrift und E-Mail für Impressum und Datenschutzerklärung. Ändert sich etwas davon, dort anpassen.
 
 Bei jeder neuen Version `CACHE` in `sw.js` hochzählen, sonst bleibt offline der alte Stand. Neue fremde Server müssen in `index.html` in der `Content-Security-Policy` stehen, sonst blockt der Browser sie.
 

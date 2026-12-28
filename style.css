@@ -191,7 +191,6 @@ tr,.tiles,.top li{break-inside:avoid}thead{display:table-header-group}h1,h2,thea
 .osm{text-align:center;font-size:12px;margin:12px 0 0}
 .osm a,.legal a{color:inherit;text-decoration:underline}
 .legal h2{color:var(--tx);font-size:16px;margin:18px 0 4px}.legal h2:first-child{margin-top:0}.legal p{margin:0 0 8px}
-.legal mark{background:var(--wabg);color:var(--wa);font-weight:600}
 .del{color:var(--ac)}:root[data-theme=dark] .del{color:#ff9a92}
 body{overflow-wrap:anywhere}table.print{overflow-wrap:break-word}
 :focus-visible{outline:2px solid var(--bl);outline-offset:2px}

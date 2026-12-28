@@ -20,8 +20,8 @@ const RESULTS = { abschluss: 'Abschluss', kein: 'kein Abschluss', ausgefallen: '
 const RES_CLS = { abschluss: 'p-ok', kein: 'p-ac', ausgefallen: 'p-wa', wv: 'p-bl', erledigt: 'p-li' };
 const KTYP = { neu: 'Neukunde', bestand: 'Bestandskunde' };
 // Kopien der Daten, die die App selbst anlegt (als Datei speicherbar unter „Mehr“)
-// Angaben für Impressum und Datenschutz. Alles in eckigen Klammern muss vor dem Veröffentlichen ersetzt werden.
-const OPERATOR = { name: '[NAME EINTRAGEN]', address: '[STRASSE, PLZ UND ORT EINTRAGEN]', mail: '[E-MAIL EINTRAGEN]' };
+// Angaben für Impressum und Datenschutz
+const OPERATOR = { name: 'Marcel Schirmer', address: 'Morgenstraße 34, 76137 Karlsruhe', mail: '13.marci@web.de' };
 const COPY_V5 = 'laufliste-kopie-vor-v6', COPY_IMPORT = 'laufliste-kopie-vor-laden', COPY_BAD = 'laufliste-kopie-unlesbar';
 
 let S = load();
@@ -1444,8 +1444,7 @@ function viewOld() {
 }
 
 // ---------- Impressum und Datenschutz ----------
-const op = k => /^\[/.test(OPERATOR[k]) ? `<mark>${esc(OPERATOR[k])}</mark>` : esc(OPERATOR[k]);
-const operator = () => `<p>${op('name')}<br>${op('address')}<br>E-Mail: ${op('mail')}</p>`;
+const operator = () => `<p>${esc(OPERATOR.name)}<br>${esc(OPERATOR.address)}<br>E-Mail: <a href="mailto:${esc(OPERATOR.mail)}">${esc(OPERATOR.mail)}</a></p>`;
 function viewImprint() {
   $('#app').innerHTML = `
     <a class="back" href="#/einst">‹ Mehr</a><h1>Impressum</h1>
