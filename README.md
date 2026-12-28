@@ -12,6 +12,8 @@ Alte Einträge löscht die App nie von selbst, nur unter „Mehr“ → „Alte 
 
 In `app.js` stehen unter `OPERATOR` Name, Anschrift und E-Mail für Impressum und Datenschutzerklärung. Alles in eckigen Klammern muss ersetzt sein.
 
+Bei jeder neuen Version `CACHE` in `sw.js` hochzählen, sonst bleibt offline der alte Stand. Neue fremde Server müssen in `index.html` in der `Content-Security-Policy` stehen, sonst blockt der Browser sie.
+
 ## Tests
 
 `npm install`, einmal `npx playwright install chromium`, dann `npm test`. Bei jedem Pull Request laufen sie von selbst.
